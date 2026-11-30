@@ -62,7 +62,11 @@ Then tell the agent what to change. Without `--portal-url` and
 `--system-id` only the system-independent skills are installed.
 A designer who works on several systems runs the command once per system:
 the designer skills are shared and each system gets its own `timds-<system>`
-skill, and `timds systems` lists the ids to use.
+skill, and `timds systems` lists the ids to use. Each row shows **Concept**
+or **Design system**. Customer concepts become design systems when the approved
+kit is published. Older hosts show **Stage unavailable**. Use
+`timds systems --json` to read the host's `stage` field (`concept` or
+`design-system`) across the whole list in one request.
 Installed skills are files and do not update themselves, while the CLI
 always runs at `@latest`: the hosted skill has the agent rerun the install at
 the start of each conversation, and every hosted command prints one line

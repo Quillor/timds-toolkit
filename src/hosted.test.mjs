@@ -3,11 +3,12 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import test from "node:test";
 import { HOST_API_VERSION, SESSION_FILE, runHostedCommand, sessionChanges, sessionReference, hostedPath, createHostProvider } from "./hosted.mjs";
 import { saveAccessToken } from "./auth.mjs";
-import { initializeRepository } from "./core.mjs";
+import { initializeRepository, runCli, runWithOutputSink } from "./core.mjs";
 import { registerHostedSessionTools } from "./mcp.mjs";
 import { binaryInstallationRecord } from "./binary-installation.mjs";
 
@@ -539,13 +540,32 @@ test("systems lists the design systems the signed-in principal can see on the sa
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "timds-systems-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const credentialsPath = path.join(directory, "credentials.json");
-  await saveAccessToken("https://saved.test", "timds_saved", { credentialsPath });
-  const systems = [{ id: "11111111-1111-4111-8111-111111111111", systemId: "example/core", name: "Example Core" }, { id: "22222222-2222-4222-8222-222222222222", systemId: "example/marketing", name: "Example Marketing" }];
+  const systems = [
+    { id: "11111111-1111-4111-8111-111111111111", systemId: "example/core", name: "Core", stage: "design-system" },
+    { id: "22222222-2222-4222-8222-222222222222", systemId: "example/marketing", name: "Marketing", stage: "concept" },
+  ];
   const requests = [];
-  const fetchImpl = async (url, options) => { requests.push({ url, method: options.method, authorization: options.headers.Authorization }); return response({ apiVersion: 1, systems }); };
+  const server = createServer((request, reply) => {
+    requests.push([request.method, request.url, request.headers.authorization]);
+    reply.writeHead(200, { "Content-Type": "application/json" });
+    reply.end(JSON.stringify({ apiVersion: 1, systems }));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const portal = `http://127.0.0.1:${server.address().port}`;
+  await saveAccessToken(portal, "timds_saved", { credentialsPath });
   // No workspace and no portal flag: the saved login selects the host, as for whoami.
-  assert.deepEqual(await runHostedCommand("systems", { root: path.join(directory, "nowhere"), credentialsPath, fetchImpl }), { apiVersion: 1, systems, portal: "https://saved.test" });
-  assert.deepEqual(requests, [{ url: "https://saved.test/api/timds/design-systems", method: "GET", authorization: "Bearer timds_saved" }]);
+  const args = ["systems", "--root", directory, "--credentials-path", credentialsPath];
+  const lines = [], json = [];
+  await runWithOutputSink(line => lines.push(line), () => runCli(args));
+  assert.deepEqual(lines, ["example/core  Core  [Design system]", "example/marketing  Marketing  [Concept]"]);
+  await runWithOutputSink(line => json.push(line), () => runCli([...args, "--json"]));
+  assert.deepEqual(JSON.parse(json.join("\n")), { apiVersion: 1, systems, portal });
+  delete systems[0].stage;
+  const older = [];
+  await runWithOutputSink(line => older.push(line), () => runCli(args));
+  assert.equal(older[0], "example/core  Core  [Stage unavailable]");
+  assert.deepEqual(requests, Array(3).fill(["GET", "/api/timds/design-systems", "Bearer timds_saved"]));
 });
 
 test("join attaches an empty folder to an existing session and names a new folder when it cannot", async t => {

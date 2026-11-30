@@ -2569,7 +2569,14 @@ export async function runCli(argv) {
     if (options.json) output(JSON.stringify(result, null, 2));
     else if (result.conflicts?.length) output(`Conflicts: ${result.conflicts.map(value => typeof value === "string" ? value : `${value.path}${value.key ? `#${value.key}` : ""}`).join(", ")}. Local files were preserved; edit each file, then run timds update --resolve PATH (repeat per conflict).`);
     else if (operation === "whoami") output(`${result.portal}: signed in as ${result.principal.name || result.principal.id} (${result.principal.type}) ${result.principal.id}`);
-    else if (operation === "systems") { for (const system of result.systems || []) output(`${system.systemId}  ${system.name}`); if (!result.systems?.length) output(`No design systems are shared with you on ${result.portal}. Ask the host administrator for access.`); }
+    else if (operation === "systems") {
+      const stages = { concept: "Concept", "design-system": "Design system" };
+      for (const system of result.systems || []) {
+        const stage = Object.hasOwn(stages, system.stage) ? stages[system.stage] : "Stage unavailable";
+        output(`${system.systemId}  ${system.name}  [${stage}]`);
+      }
+      if (!result.systems?.length) output(`No design systems are shared with you on ${result.portal}. Ask the host administrator for access.`);
+    }
     else if (operation === "principals") { for (const principal of result.principals || []) output(`${principal.id}  ${principal.type}  ${principal.name}`); if (!result.principals?.length) output("No principals can be invited into this design system."); }
     else if (operation === "diagnostics") { for (const line of describeSessionDiagnostics(result)) output(line); }
     else { output(`TimDS ${operation}: ${result.session?.status || "complete"}${result.session?.id ? ` (${result.session.id})` : ""}`); if (["history", "status", "active-work", "claim", "draft-list", "rollback"].includes(operation)) output(JSON.stringify(result, null, 2)); if (result.session?.liveUrl) output(`Live: ${result.session.liveUrl}`); }
