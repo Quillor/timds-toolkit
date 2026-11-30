@@ -222,7 +222,9 @@ only when the designer asks.
   lists the open sessions; join or start the next one in a new folder
   beside this one. `timds status` in any folder says which session it holds.
 - **Another design system.** `timds systems` lists every design system the
-  signed-in person can see on this host, with its id and name. Install that
+  signed-in person can see on this host, with its id, name and stage. Use
+  `timds systems --json` to distinguish `concept` from `design-system` in one
+  request. Older hosts omit `stage`. Install that
   system's skill beside this one, from the folder you work from (not inside
   a session folder), and follow it from then on:
   `timds skills install --portal-url __HOST_ORIGIN__ --system-id <id> --system-name "<name>"`.
