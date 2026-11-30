@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- EmDash workspace template 11 preserves explicit contact-form consent, reuses
+  existing Google and Meta browser tags, and lets the site own shared consent updates.
 - Name the page that changed wherever a preview address is printed, and name the local preview first. `check`, the stock dev server, `preview` and the hosted `start`, `join`, `pull`, `update`, `status` and `claim` print a `Preview:` line for each website design page, concept or guidance page the workspace changed, on the local preview while one is running for that workspace and answers; the session's hosted copy follows as `Hosted copy`, labelled as showing only what the last update sent, and replaces the bare `Live:` line. `submit` prints the frozen Preview at the changed pages. `--json` on those hosted commands adds `preview`. A session remembers the paths it has sent as `touched` in its local `.timds/session.json`. The hosted, start, ship and edit skills and the scaffolded agent guide now give the designer the local address of the changed page, and present `claim`, `active-work` and `update` as steps for a shared session: a session started alone goes from edit to check to submit.
 - Show each system's concept or design-system stage in `timds systems` when the host supplies it.
 
