@@ -45,6 +45,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { disableUnconnectedForms } from "../templates/emdash/site-workspace/src/integrations/design-system.mjs";
 import { agentPointerHead, agentPointerNote } from "./agent-pointers.mjs";
 import { attr, classList, escapeHtml, findAll, findOne, parseHtml, textOf, walk } from "./html.mjs";
 import { importReferences, stylesheetReferences } from "./tokens.mjs";
@@ -55,7 +56,6 @@ export { designsDirectory, findDesignPage } from "./read-documents.mjs";
 export const DESIGNS_SOURCE_DIRECTORY = "src/designs";
 export const DESIGNS_OUTPUT_DIRECTORY = "designs";
 export const DESIGNS_SCHEMA_VERSION = 1;
-
 
 /** The directory under a design's output reserved for journey storyboards. */
 export const JOURNEYS_OUTPUT_DIRECTORY = "journeys";
@@ -115,7 +115,7 @@ async function htmlFiles(directory, prefix = "") {
 }
 
 /** The route and state a page file name declares, or an error naming the rule it breaks. */
-function parsePageFile(relative, source) {
+export function parsePageFile(relative, source) {
   const segments = relative.split("/");
   const name = segments.pop().replace(/\.html$/, "");
   const parts = name.split(".");
@@ -340,7 +340,9 @@ function resolveJourney(journey, pages, basePrefix, designId, prefixDirectory) {
 
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-function toolkitPage({ title, basePrefix, stylesheets, bodyClass, body }) {
+// `agentPointers` is false when timds.json disables machine output: the page
+// must not point agents at an llms.txt the build never writes.
+export function toolkitPage({ title, basePrefix, stylesheets, bodyClass, body, directoryStylesheet = `${basePrefix}/${DESIGNS_OUTPUT_DIRECTORY}/_directory.css`, agentPointers = true }) {
   return [
     "<!doctype html>",
     '<html lang="en">',
@@ -349,12 +351,12 @@ function toolkitPage({ title, basePrefix, stylesheets, bodyClass, body }) {
     '    <meta name="viewport" content="width=device-width, initial-scale=1">',
     `    <title>${title}</title>`,
     ...stylesheets.map((href) => `    <link rel="stylesheet" href="${escapeHtml(href)}">`),
-    `    <link rel="stylesheet" href="${basePrefix}/${DESIGNS_OUTPUT_DIRECTORY}/_directory.css">`,
-    ...agentPointerHead(basePrefix),
+    `    <link rel="stylesheet" href="${escapeHtml(directoryStylesheet)}">`,
+    ...(agentPointers ? agentPointerHead(basePrefix) : []),
     "  </head>",
     `  <body class="${bodyClass}">`,
     ...body,
-    `    ${agentPointerNote(basePrefix, "td-directory-agents")}`,
+    ...(agentPointers ? [`    ${agentPointerNote(basePrefix, "td-directory-agents")}`] : []),
     "  </body>",
     "</html>",
     "",
@@ -462,7 +464,7 @@ function fileReferences(html) {
 export async function readManifestLike(designSystemRoot, manifest) {
   if (manifest) return manifest;
   const raw = await readJson(path.join(designSystemRoot, "timds.json"), "timds.json");
-  return { systemId: raw.systemId, name: raw.name, description: raw.description, version: raw.version, artifact: { entry: raw.artifact?.entry || "index.html" } };
+  return { systemId: raw.systemId, name: raw.name, description: raw.description, version: raw.version, artifact: { entry: raw.artifact?.entry || "index.html" }, machine: raw.machine };
 }
 
 function renderDirectory({ name, basePrefix, designs, stylesheets }) {
@@ -582,7 +584,11 @@ export async function renderDesigns({ designSystemRoot, manifest = null }) {
         for (const reference of stylesheetReferences(html).links) {
           if (reference.startsWith("/")) stylesheets.add(reference);
         }
-        files.set(output, html);
+        // The displayed reference has no POST handler. Keep the enabled design
+        // in designs.json so sites consuming the markup can connect it.
+        files.set(output, /data-timds-contact\b/i.test(html)
+          ? disableUnconnectedForms(html, { route: page.route, contactPreview: true })
+          : html);
         states.push({ name: state.name, title, url: pageUrl(basePrefix, design.id, page.route, state.name), output, source: state.source, html, references });
         stateCount += 1;
       }
@@ -809,7 +815,6 @@ export function designsDocument(rendered, manifest) {
     })),
   };
 }
-
 
 /** Every site-absolute file the designs load, for the publisher. */
 export function eachDesignReference(document, visit) {

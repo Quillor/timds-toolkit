@@ -119,7 +119,13 @@ a position for each collection.
 
 ## Contact forms and browser tags
 
-Copy `src/forms/contact.ts.example` to `src/forms/contact.ts` to opt in.
+The scaffold installs `src/forms/contact.ts` when a public page of the selected
+design includes a marked form with `method="post"` targeting `/contact`. Both
+starter contact pages use this handler. For a site that adds its first contact
+form later, copy `src/forms/contact.ts.example` to `src/forms/contact.ts`.
+A Design System created before toolkit template 10 keeps its own contact page
+with an unmarked form. To adopt the handler, add `data-timds-contact` and the
+attributes below to that form in the design, then copy the example.
 If the site already has a handler for `/contact`, keep it and call
 `contactPost(context)` from it where appropriate. The website design owns the
 form and all visitor-facing copy. Give the form `method="post"`,
@@ -127,9 +133,14 @@ form and all visitor-facing copy. Give the form `method="post"`,
 `email` or `phone`. The `message` field is optional. Set
 `data-timds-contact-id` to a stable identifier, such as `article-sidebar`,
 when multiple forms post to the same address. The script uses the form element
-ID if set and the submission path otherwise. Set `data-timds-contact-success` and
+ID if set and the submission path otherwise. Set `data-timds-contact-pending`,
+`data-timds-contact-success` and
 `data-timds-contact-error` on the form. Add a child with
-`data-timds-contact-status` and `role="status"` for the result.
+`data-timds-contact-status` and `role="status"` for the result. The stock
+contact pages also require `email` and `message`; that is the design's choice,
+and the handler accepts either. The Design System's own static reference shows
+a marked form disabled under a preview note; set
+`data-timds-contact-preview` on the form to word that note.
 
 Use the same `action="/contact"` in a shared sidebar, on an article, or in a
 dialog added after the page loads. The single handler receives every POST to
@@ -158,6 +169,22 @@ The `requireConsent` feature flag defaults to `false`. Configured production
 tags and conversions can run without a consent UI when the flag is off.
 An explicit denial suppresses its category. With the flag on, GA4 requires
 an analytics grant and Meta and Google Ads require a marketing grant.
+A marked form may also supply `analytics_consent` and `marketing_consent`
+as single `yes` or `no` fields. Each explicit denial from the form or the
+page takes precedence for that submission. A form grant applies to its receipt
+and server delivery. Page tags and touch storage use the page-level choice.
+A retry with unchanged form fields reuses the submission ID and the original
+page-level choices. Editing a form consent field starts a new submission.
+
+`tagConsentOwner` controls who sends shared Google and Meta consent commands.
+The default `"auto"` decides separately for each provider when its first tag
+starts. An existing Google data layer, Google tag or Meta pixel belongs to
+the site. TimDS manages shared consent when it starts the provider itself.
+Select `"site"` when a consent manager loads later or owns the shared state.
+Select `"timds"` when TimDS should send consent commands for all tags on the
+page. In each mode the TimDS events still follow their category choices.
+Existing Meta loaders receive the configured pixel's events.
+
 Meta Pixel and CAPI use the same pixel and the same opaque Lead event ID.
 Set a supported Meta Graph API version explicitly. For a dedicated test
 event source, `meta.testEventCode` sends its CAPI events to Meta's Test

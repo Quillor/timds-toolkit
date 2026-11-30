@@ -146,6 +146,11 @@ calls the same function so `dev` shows them. `timds designs init` is the
 way to add them back to a system that removed them; it writes the sample and
 never touches a script, since the stock build stub builds the designs.
 
+`concepts.mjs` owns the brand proposal contract and its rendered section. Both
+starters seed `src/concepts/sample/` once. Keep its files out of starter sync,
+structure offshoots, parent feed and consumer bundles. Take colors, fonts and media from the system. Read a concept to learn the direction and its reasons, or because the task is about that concept.
+See [Brand concepts](docs/concepts.md) for import, validation and read tools.
+
 `changelog.mjs` owns the release history: it reads the client's
 `CHANGELOG.md`, renders `dist/changelog/` (linked from the viewer's version
 chip, outside the views) the way designs are rendered, writes
@@ -231,7 +236,15 @@ transport and identity; `mcp.mjs` also exports `registerHostedSessionTools(serve
 claim, active-work, drafts, status, history, publish) over the hosted CLI.
 The stdio runner is a thin wrapper around those. Tool definitions, the
 authored-surface write guard, and the check belong here; transport and draft
-lifecycle belong to the host.
+lifecycle belong to the host. The read definitions themselves are in
+`read-tools.mjs` (`designSystemReadTools({ z, resolveSystem, listSystems,
+hooks })`, exported as `@dtconcepts/timds/read-tools`) with the pure document
+helpers in `read-documents.mjs`; neither imports a Node builtin or the MCP
+SDK, and the caller passes its own Zod, so a Worker host can bundle them.
+`npm run check:read-tools` (in CI) fails when the graph reaches a builtin or
+the SDK. `mcp-read.mjs` is the Node adapter over
+them, and `extract.mjs`, `derived.mjs`, `designs.mjs` and `tokens.mjs`
+re-export the helpers that moved.
 
 ### Video
 
@@ -431,6 +444,14 @@ leave the full suite to PR CI and do not write unit tests.
   external credential store (device flow, saved portal selection, the
   locked refresh) and `src/oauth.mjs` the PKCE authorization-code flow it
   uses against a host that advertises OAuth.
+- `src/preview-links.mjs` says where a workspace's work is looked at: the
+  routes of the pages it changed (a session's sent and unsent paths, the
+  `touched` list `hosted.mjs` keeps in `.timds/session.json`, or a Git
+  checkout's working tree and branch), the local preview a dev server
+  recorded (`recordLocalPreview`, found only while its process is alive and
+  answers with its token), and the session's hosted copy. `check`, the stock
+  dev server, `preview`, the hosted commands and `submit` print its lines:
+  local first, deep links to the changed pages, never only the front page.
 - `src/publish.mjs` is `timds publish` (build, push `artifact.publishRef`,
   request portal promotion); `src/publication-snapshot.mjs` stamps a
   workspace-free publication, `src/artifact-files.mjs` holds the artifact

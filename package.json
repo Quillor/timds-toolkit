@@ -1,11 +1,11 @@
 {
   "name": "@dtconcepts/timds",
-  "version": "0.1.509",
+  "version": "0.1.510",
   "description": "Versioned CLI, contracts, templates, and AI skill for repository-owned TimDS design systems.",
   "type": "module",
   "hostContract": 2,
   "emdashTemplate": {
-    "version": 9,
+    "version": 11,
     "history": [
       {
         "version": 1,
@@ -70,6 +70,18 @@
           "Shows the Short answer card in place of the summary line under an article's title, keeping the summary as the meta description and on cards.",
           "Raises the article HTML policy to version 2, which accepts the aside element, and documents the named question-and-answer body blocks (answer-box, detailed-answer, clock-to-watch, cta, disclaimer) the stock Design System styles by id."
         ]
+      },
+      {
+        "version": 10,
+        "changes": [
+          "Connects contact forms in the selected design to the built-in POST /contact handler when scaffolding a workspace site, judging a marked form by the same rule the site submits it by, and displays the design's pending message while a submission is in progress."
+        ]
+      },
+      {
+        "version": 11,
+        "changes": [
+          "Keeps explicit contact form consent choices, reuses existing browser tags and lets the site designate who manages shared Google and Meta consent."
+        ]
       }
     ]
   },
@@ -84,6 +96,7 @@
     "./brand": "./src/brand.mjs",
     "./bundle": "./src/bundle.mjs",
     "./changelog": "./src/changelog.mjs",
+    "./concepts": "./src/concepts.mjs",
     "./core": "./src/core.mjs",
     "./consumer": "./src/consumer.mjs",
     "./derived": "./src/derived.mjs",
@@ -173,6 +186,10 @@
     "src/media.mjs",
     "src/derived.mjs",
     "src/derived.d.mts",
+    "src/concepts.mjs",
+    "src/concepts.d.mts",
+    "src/concept-assets.mjs",
+    "src/concept-read-tools.mjs",
     "src/designs.mjs",
     "src/designs.d.mts",
     "src/brand.d.mts",
@@ -204,6 +221,7 @@
     "src/publication-snapshot.mjs",
     "src/git-blobs.mjs",
     "src/hosted.mjs",
+    "src/preview-links.mjs",
     "src/hosted-site.mjs",
     "src/site-secrets.mjs",
     "src/contract-groups.mjs",
@@ -230,6 +248,7 @@
     "src/release-metadata.mjs",
     "src/release-metadata.d.mts",
     "docs/release-metadata.md",
+    "docs/concepts.md",
     "docs/posting-template.md"
   ],
   "dependencies": {
@@ -238,11 +257,14 @@
     "@remotion/cli": "4.0.484",
     "@remotion/media": "4.0.484",
     "@remotion/media-parser": "4.0.484",
+    "css-tree": "3.1.0",
     "ignore": "7.0.5",
+    "parse5": "7.3.0",
     "proper-lockfile": "4.1.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "remotion": "4.0.484",
+    "saxes": "6.0.0",
     "tsx": "4.21.0",
     "typescript": "5.9.3",
     "zod": "4.3.6"

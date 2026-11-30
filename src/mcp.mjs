@@ -153,6 +153,7 @@ Neither is a publication. Work only in the Design System the user gave you.
   \`media/*.json\`. Root \`tokens.json\` and \`media.json\` are generated
   compatibility views and are protected. Keep token references and media
   keys valid; \`run_check\` validates the groups and regenerates the views.
+- Brand proposals are authored under \`src/concepts/<id>/\`, with a concept.json and its self-contained pieces. Take colors, fonts and media from the system. Read a concept to learn the direction and its reasons, or because the task is about that concept.
 - Website designs live under \`src/designs/<design>/\`: whole pages in HTML
   with system stylesheets and optional JavaScript, one file per route and state
   (\`pages/contact.html\`, \`pages/contact.sent.html\`), with an optional
@@ -914,7 +915,7 @@ export function registerHostedSessionTools(server, { root = process.cwd() } = {}
     server.registerTool(`timds_${command === "close" ? "sessions_close" : command.replaceAll("-", "_")}`, {
       title: `TimDS session ${command}`,
       description: command === "whoami" ? "Report the signed-in TimDS principal (id, name, type) on this host; a session owner invites that id with timds_join."
-        : command === "systems" ? "List every hosted TimDS design system the signed-in principal can see, with its id and name, so work can move to another system."
+        : command === "systems" ? "List every hosted TimDS design system the signed-in principal can see, with its id, name and lifecycle stage when the host supplies it."
         : command === "principals" ? "List the people and agents who can be invited into this hosted TimDS design system's sessions."
         : command === "join" ? "Attach this empty workspace to an existing hosted TimDS session by sessionId (from timds_active_work or the human), or pass principalId to invite that principal. Use it instead of timds_start when the human names an open session."
         : `${command} a hosted TimDS design session. Publication requires a per-system publisher grant on the authenticated principal.`,
@@ -927,7 +928,7 @@ export function registerHostedSessionTools(server, { root = process.cwd() } = {}
         ...(command === "join" ? { sessionId: z.string().min(1), principalId: z.string().min(1).optional(), portalUrl: z.string().url().optional() } : {}),
         ...(command === "draft-create" ? { name: z.string().min(1), from: z.string().default("main"), idempotencyKey: z.string().optional() } : {}),
         ...(command === "draft-close" ? { name: z.string().min(1) } : {}),
-        ...(command === "publish" ? { submission: z.string().min(1).optional(), dryRun: z.boolean().optional(), yes: z.boolean().optional().describe('Explicitly confirm publication after reviewing the dry run') } : {}),
+        ...(command === "publish" ? { submission: z.string().min(1).optional(), kitApprovalId: z.string().uuid().optional().describe("Published customer approval for the finished kit"), dryRun: z.boolean().optional(), yes: z.boolean().optional().describe('Explicitly confirm publication after reviewing the dry run') } : {}),
         ...(["submit", "update"].includes(command) ? { note: z.string().max(2000).optional() } : {}),
       },
       annotations: { readOnlyHint: ["status", "history", "active-work", "whoami", "systems", "principals", "draft-list"].includes(command), destructiveHint: ["close", "publish"].includes(command), openWorldHint: true, idempotentHint: command !== "start" },

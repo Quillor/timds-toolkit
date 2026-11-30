@@ -428,6 +428,10 @@ system version. To restore dated releases, an operator explicitly declares the
 first version, synchronizes the package and lockfile, and adds its changelog
 section before merging. A declared `version` otherwise behaves as it always has.
 
+### Brand concepts
+
+Store proposals under `src/concepts/<id>/` and review them in the system's Concepts view. The toolkit checks local mockups, publishes each direction and its pieces, and exposes the proposals through `concepts.json` and the read MCP server. Both starters include one editable sample. See [Brand concepts](docs/concepts.md) for the manifest, CLI and page placeholders.
+
 ### Website designs
 
 A Design System is designer-owned down to the pages. Under
@@ -778,6 +782,9 @@ read-only apart from `report_gap`, and never sees authored source:
   Markdown or structured blocks.
 - `list_designs`, `read_design`: website designs and journeys, and a selected
   route and state as authored HTML with its stylesheet, script and media references.
+- `list_concepts`, `read_concept`: brand proposals with their status, and one
+  proposal with its pieces or an HTML mockup's source; they request
+  `concepts.json` only for themselves and `describe_system`.
 - `search_guidance`: the blocks that answer a question, guidance groups first,
   every result cited by page and block.
 - `list_media`: the published media catalog by tag or kind.
@@ -788,22 +795,30 @@ Resources `timds://brand.json`, `timds://tokens.json`, `timds://index.json`,
 `timds://llms.txt`, `timds://formats.json`, `timds://bundle.json`, and
 `timds://guidance/{group}` serve the same documents.
 
-A Worker imports `designSystemReadTools` from `@dtconcepts/timds/read-tools`
-and passes its own Zod instance as `z` alongside the resolver and hooks below.
-Each tool definition carries its input shape, annotations and asynchronous
-handler. Resource definitions carry their URI or URI template and handler.
-Set `hooks.drafts: false` when only published releases are available.
-
-A Node server can import the adapter from `@dtconcepts/timds/mcp/read`. `registerDesignSystemReadTools(server, {
+A Node host that serves consumers imports the tools from
+`@dtconcepts/timds/mcp/read`. `registerDesignSystemReadTools(server, {
 resolveSystem, listSystems, hooks })` registers them on an `McpServer`.
-`resolveSystem({ systemId, version, draft }, documents)` returns `{ layer, media,
-published, pinned }`. The optional second argument lists the documents needed
-for the read. An empty array requests only system metadata. Omitting it requests
-the full layer for `describe_system`. Existing resolvers can ignore this hint.
-With `hooks.remote` every tool takes an optional `systemId` and
+`resolveSystem({ systemId, version, draft })` returns `{ layer, media, published,
+pinned }`; with `hooks.remote` every tool takes an optional `systemId` and
 `version` or `draft` (mutually exclusive), and resources live under `timds://systems/{system}/...` with the
 system id percent-encoded. `hooks.fileGap({ system, gap })` receives each
 reported gap.
+
+A host on another runtime, such as Cloudflare Workers, imports
+`@dtconcepts/timds/read-tools` instead. That module reaches no Node builtin
+and no MCP SDK. `designSystemReadTools({ z, resolveSystem, listSystems, hooks
+})` takes the host's own Zod instance and returns `{ tools, resources }`:
+each tool carries its name, title, description, annotations, an `inputSchema`
+shape and a `handler(args)` that returns the structured result, and each
+resource its name, a `uri` (a string, or `{ template, list }` for a
+template), its metadata and a `handler`. The host registers them on its own
+server and shapes results and errors for its transport; a thrown error may
+carry a numeric `statusCode` (400 or 404). `resolveSystem` receives a second
+argument naming the derived documents the read needs (`"media"` included), so
+a host can fetch only those; an omitted list means the whole layer.
+`hooks.drafts: false` removes the `draft` argument for a published-only
+reader, and a `context` the resolver returns is passed to `hooks.fileGap` as
+its second argument.
 
 ## Consumer repositories
 

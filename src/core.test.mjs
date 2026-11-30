@@ -735,6 +735,7 @@ test("doctor --json prints the facts the report shows", async (t) => {
     toolkit: { selected: toolkitVersion, running: toolkitVersion, runtime: "npm" },
     media: { assets: 0 },
     designs: { setUp: false, designs: 0, pages: 0 },
+    concepts: { setUp: false, concepts: 0 },
     starter: { state: "not-starter" },
     video: { enabled: false },
     consumer: null,
@@ -1997,7 +1998,7 @@ test("whoami prints the principal and join prints the workspace and next steps",
   assert.deepEqual(lines, [`https://host.example: signed in as Example Person (user) ${principal.id}`]);
   lines.length = 0;
   await runWithOutputSink(line => lines.push(line), () => runCli(["systems", "--root", root, ...host]));
-  assert.deepEqual(lines, ["example/core  Example Core"]);
+  assert.deepEqual(lines, ["example/core  Example Core  [Stage unavailable]"]);
   lines.length = 0;
   const member = path.join(root, "member");
   await runWithOutputSink(line => lines.push(line), () => runCli(["join", "session-1", "--root", member, ...host]));

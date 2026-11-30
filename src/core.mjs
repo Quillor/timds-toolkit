@@ -59,6 +59,8 @@ import {
   removeAccessToken,
   saveAccessToken,
 } from "./auth.mjs";
+import lockfile from "proper-lockfile";
+import { buildConcepts, readConcept, readConceptCatalog, readConceptsDocument } from "./concepts.mjs";
 import { syncDefaults } from "./defaults.mjs";
 import { checkRuntimeDependencies, upgradeConsumerToRelease, upgradeToRelease } from "./upgrade.mjs";
 import { migrateVideoComponents } from "./video-migration.mjs";
@@ -67,7 +69,8 @@ import { publishExtractedIndex } from "./artifact.mjs";
 import { MAX_ARTIFACT_FILE_BYTES, collectArtifactFiles } from "./artifact-files.mjs";
 import { isWorkspaceSitePath, workspaceSitePath, workspaceSiteSkillFolders } from "./workspace-site.mjs";
 import { publicStampUrl, publishArtifactRef, publishRelease } from "./publish.mjs";
-import { normalizeProvider, runHostedCommand, sessionReference, workspaceProvider } from "./hosted.mjs";
+import { findHostedRoot, normalizeProvider, runHostedCommand, sessionReference, workspaceProvider } from "./hosted.mjs";
+import { previewAddress, previewLines, recordLocalPreview, workspacePreview } from "./preview-links.mjs";
 import { describeSessionDiagnostics, describeSite, SITE_USAGE, siteCommit, siteTimeoutMs, terminalText } from "./hosted-site.mjs";
 import { buildBundle, describeBundle, normalizeBundleConfig } from "./bundle.mjs";
 import { DESIGNS_SOURCE_DIRECTORY, buildDesigns, checkDesigns, declaredClasses, readDesignCatalog, renderDesigns } from "./designs.mjs";
@@ -281,6 +284,9 @@ export function execute(command, options = {}) {
     });
   });
 }
+
+/** The command name to suggest in output: the executable's, or the npm CLI's. */
+const cliName = () => (isBinaryRuntime() ? "timds-cli" : "timds");
 
 async function git(args, repoRoot, options = {}) {
   return execute(["git", ...args], { capture: true, cwd: repoRoot, ...options });
@@ -642,7 +648,7 @@ async function buildWorkspaceBundle(workspace) {
 }
 
 /** Harvest the built artifact into its machine-readable companions. */
-export async function extractWorkspace(workspace, { write = true, changelog: renderedChangelog = undefined } = {}) {
+export async function extractWorkspace(workspace, { write = true, changelog: renderedChangelog = undefined, concepts: renderedConcepts = undefined } = {}) {
   const parentRecord = workspace.parentRecord === undefined ? await readParentRecord(workspace.designSystemRoot) : workspace.parentRecord;
   // The board catalog is client source outside the built artifact; the index
   // carries its summary so consumers can show the shelf without the repo.
@@ -655,6 +661,7 @@ export async function extractWorkspace(workspace, { write = true, changelog: ren
   if (contract) assertVideoContractRuntime(contract);
   // The designs are rendered again here rather than read back from dist, so
   // designs.json always matches the source whatever the build script wrote.
+  const concepts = renderedConcepts ?? await readConceptsDocument(workspace.designSystemRoot, workspace.manifest);
   const designs = await renderDesigns({ designSystemRoot: workspace.designSystemRoot, manifest: workspace.manifest });
   // The changelog is rendered for the same reason unless the caller just
   // built it; changelog.json carries the released history for a product moving its pin.
@@ -680,6 +687,7 @@ export async function extractWorkspace(workspace, { write = true, changelog: ren
     artifactRoot: path.join(workspace.designSystemRoot, "dist"),
     bundle,
     changelog,
+    concepts: concepts.document,
     designs,
     formats,
     plannedPages,
@@ -725,8 +733,14 @@ async function checkStarterLevel(workspace) {
   if (siteText === null) return { status: null, warnings };
   let site = null;
   try { site = JSON.parse(siteText); } catch { /* the workspace build reports an unreadable site model */ }
+  // The viewer adds its Concepts tab only while src/concepts/ exists or the
+  // system is a brand kit (src/viewer.mjs hasConcepts); without it no label clashes.
+  const starterRecord = await fs.readFile(path.join(workspace.designSystemRoot, ".timds/starter.json"), "utf8").then(JSON.parse).catch(() => null);
+  const showsConcepts = starterRecord?.starter === "brand-kit" || existsSync(path.join(workspace.designSystemRoot, "src", "concepts"));
+  const appBar = viewerAppBarEntries.filter(({ href }) => href !== "/concepts/" || showsConcepts);
   for (const view of Array.isArray(site?.views) ? site.views : []) {
-    const entry = viewerAppBarEntries.find(({ label }) => typeof view?.label === "string" && view.label.trim().toLowerCase() === label.toLowerCase());
+    const entry = appBar.find(({ label }) => typeof view?.label === "string" && view.label.trim().toLowerCase() === label.toLowerCase());
+    if (view?.id === "concepts") throw new Error(`${STARTER_SITE_FILE} cannot declare the reserved concepts view`);
     if (entry) warnings.push(`${STARTER_SITE_FILE} labels the view ${view.id} "${view.label}", the same as the viewer's own ${entry.label} link to ${entry.href}, so the app bar shows two "${entry.label}" tabs; rename the view's label`);
   }
   // Below the floor the system still builds with what it has and stays
@@ -753,6 +767,7 @@ export async function checkWorkspace(repoRootInput, options = {}) {
   // Designs are derived output like the machine layer: written on every
   // check, after the workspace build and before anything reads dist.
   await buildWorkspaceDesigns(workspace);
+  const concepts = await buildConcepts(workspace.designSystemRoot, { manifest: workspace.manifest });
   const changelog = await buildWorkspaceChangelog(workspace);
   if (!options.skipBuild) await runWorkspaceCommand(workspace, "check");
   const designs = await checkDesigns({ designSystemRoot: workspace.designSystemRoot, manifest: workspace.manifest });
@@ -761,12 +776,12 @@ export async function checkWorkspace(repoRootInput, options = {}) {
   const bundle = await buildWorkspaceBundle(workspace);
   // Machine artifacts are part of the published artifact, so they are written
   // before validation counts and links the files.
-  const machine = await extractWorkspace(workspace, { changelog: changelog.rendered });
+  const machine = await extractWorkspace(workspace, { changelog: changelog.rendered, concepts });
   machine.warnings = [...(machine.warnings || []), ...offshoot.warnings, ...starter.warnings];
   const artifact = await validateArtifact(workspace.designSystemRoot, workspace.manifest);
   const video = workspace.manifest.video ? await checkVideoWorkspace(workspace) : null;
   if (options.requireCleanDist) await verifyCleanDist(workspace);
-  return { ...workspace, artifact, bundle, changelog, designs, machine, video, offshoot, starter: starter.status };
+  return { ...workspace, artifact, bundle, changelog, concepts, designs, machine, video, offshoot, starter: starter.status };
 }
 
 async function resolvePreviewFile(artifactRoot, entryPath, requestPath) {
@@ -999,7 +1014,8 @@ function summarizeCheck(check) {
     passed: true,
     artifact: { entryPath: check.artifact.entryPath, fileCount: check.artifact.fileCount, totalBytes: check.artifact.totalBytes },
     designs: check.designs?.enabled ? { designCount: check.designs.designCount, pageCount: check.designs.pageCount, stateCount: check.designs.stateCount, journeyCount: check.designs.journeyCount } : null,
-    warnings: [...(check.designs?.warnings ?? []), ...(check.machine?.warnings ?? []), ...(check.video?.warnings ?? [])],
+    concepts: check.concepts?.document ? { count: check.concepts.document.count, approved: check.concepts.document.approved } : null,
+    warnings: [...(check.concepts?.warnings ?? []), ...(check.designs?.warnings ?? []), ...(check.machine?.warnings ?? []), ...(check.video?.warnings ?? [])],
   };
 }
 
@@ -1036,9 +1052,10 @@ function summarizeStarterSync(result) {
  * (the starter sync's, or the binary selection's); a plain npm upgrade that
  * synced nothing runs none, and the caller's own `check` follows.
  */
-async function upgradeReport(result, { defaults, designs = null, selection = false, requestedVersion = null }) {
+async function upgradeReport(result, { defaults, designs = null, concepts = null, selection = false, requestedVersion = null }) {
   const relative = (file) => path.relative(result.repoRoot, file).split(path.sep).join("/");
   designs ??= await readDesignCatalog(result.designSystemRoot);
+  concepts ??= await readConceptCatalog(result.designSystemRoot);
   return {
     ok: true,
     command: "upgrade",
@@ -1053,6 +1070,7 @@ async function upgradeReport(result, { defaults, designs = null, selection = fal
     },
     starter: summarizeStarterSync(result),
     defaults: { enabled: defaults.enabled, changed: defaults.changed, preserved: defaults.preserved, applied: defaults.applied },
+    concepts: { setUp: concepts.exists, concepts: concepts.concepts.length },
     designs: { setUp: designs.exists, designs: designs.designs.length, pages: designs.designs.reduce((sum, design) => sum + design.pages.length, 0) },
     contractMigration: { migrated: Boolean(result.contractMigration?.migrated), ...(result.contractMigration?.reason ? { reason: result.contractMigration.reason } : {}) },
     check: result.check ?? summarizeCheck(result.starter?.check),
@@ -1663,6 +1681,43 @@ function stepDecisions(argv) {
   return decisions;
 }
 
+/** Validate and install a proposal once. Preserve unrecognized manifest keys for newer readers. */
+async function addConcept(repoRoot, source, id) {
+  const { designSystemRoot } = await loadWorkspace(repoRoot, { editing: true });
+  const { concept, files } = await readConcept(source, { id });
+  const src = path.join(designSystemRoot, "src");
+  const directory = path.join(src, "concepts");
+  for (const parent of [src, directory]) {
+    await fs.mkdir(parent).catch(error => { if (error.code !== "EEXIST") throw error; });
+    if (!(await fs.lstat(parent)).isDirectory()) throw new Error(`${parent} must be a real directory`);
+  }
+  // Stage beside the catalog: readers see either the full concept or nothing.
+  const staging = await fs.mkdtemp(path.join(src, ".concept-"));
+  try {
+    await fs.copyFile(path.join(source, "concept.json"), path.join(staging, "concept.json"));
+    for (const [file, bytes] of files) {
+      const target = path.join(staging, file);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, bytes);
+    }
+    const staged = await readConcept(staging, { id: concept.id });
+    const destination = path.join(directory, concept.id);
+    // Concurrent additions must agree on the directory's one approved id.
+    const release = await lockfile.lock(directory, { retries: 3 });
+    try {
+      const catalog = await readConceptCatalog(designSystemRoot);
+      if (catalog.concepts.some(entry => entry.id === concept.id)) throw new Error(`${destination} already exists; choose a new permanent id`);
+      if (staged.concept.status === "approved" && catalog.concepts.some(entry => entry.status === "approved")) throw new Error("The system already has an approved concept");
+      await fs.rename(staging, destination);
+      return destination;
+    } finally {
+      await release();
+    }
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
+  }
+}
+
 /**
  * `timds designs init`: give an existing Design System the website-designs
  * contract a fresh scaffold ships with. Writes the sample design under
@@ -2039,6 +2094,8 @@ Usage:
   timds dependencies check [--root PATH]
   timds skills install [--root PATH | --global] [--portal-url URL --system-id ID [--system-name NAME] [--studio-url URL]] [--force]
   timds defaults [--root PATH] [--apply] [--dry-run]
+  timds concepts init [--root PATH]
+  timds concepts add PATH [--id ID] [--root PATH]
   timds designs init [--root PATH] [--force]
   timds starter sync [--root PATH] [--force PATH...]
   timds starter migrate [--accept ID...] [--decline ID...] [--root PATH] [--json]
@@ -2092,9 +2149,10 @@ Invocation and output:
 
 Authoring and maintenance:
   check builds and validates the artifact; extract rebuilds its derived layer:
-  index.json, tokens.json, brand.json, formats.json, designs.json, changelog.json,
+  index.json, tokens.json, brand.json, formats.json, designs.json, concepts.json, changelog.json,
   llms.txt, llms-full.txt and per-page Markdown. brand reports missing brand roles.
   bundle.include selects consumer files copied into the artifact with digests.
+  concepts init adds a sample brand proposal; concepts add validates and imports one.
   designs init seeds portable HTML website designs under src/designs/; it does
   not port them into a product. submit creates a draft pull request for a Git
   provider and requires an Unreleased changelog note for system changes; a
@@ -2179,7 +2237,7 @@ ${SITE_USAGE}
   timds draft list [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds draft close NAME [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds submit --note INTENT [--root PATH] [--portal-url URL] [--dry-run] [--json]
-  timds publish [--submission ID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
+  timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
   timds rollback VERSION [--system-id ID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
   timds extract --publish [--root PATH] [--skip-build] [--portal-url URL] [--source-commit SHA]
   timds assets add FILE --publish [--root PATH] [--key LOGICAL_KEY] [--title TEXT] [--tags a,b] [--content-type TYPE] [--ffprobe-path PATH] [--portal-url URL] [--source-id UUID]
@@ -2262,6 +2320,7 @@ async function runUpgradeCommand(root, options) {
   const result = await upgradeRepository(root, { autoRelease: options.autoRelease, decideCustomized: terminalPlumbingPrompt(), dependencyPrs: options.dependencyPrs, force: options.force });
   const defaults = await syncDefaults(result);
   const designs = await readDesignCatalog(result.designSystemRoot);
+  const concepts = await readConceptCatalog(result.designSystemRoot);
   if (!options.json) {
     output(`TimDS tooling upgraded for ${result.repoRoot}`);
     output(`Toolkit: ${result.previousVersion} -> ${result.package.version}`);
@@ -2280,11 +2339,12 @@ async function runUpgradeCommand(root, options) {
       if (replaceable.length) output(`Customized starter files were left alone (${replaceable.join(", ")}); upgrade never replaces them unasked. Run timds starter sync in a terminal to be asked about each, or timds starter sync --force ${replaceable.join(" ")} to replace them with the stock versions.`);
       for (const line of describeStarterStatus(result.starter.status)) output(line);
     }
+    output(`Brand concepts: ${concepts.exists ? concepts.concepts.length : "not set up (timds concepts init)"}`);
     if (!designs.exists) {
       output(`Website designs: not set up. Run timds designs init to add ${DESIGNS_SOURCE_DIRECTORY}/ and its sample; see the Website designs section of AGENTS.md.`);
     }
   }
-  return { result, report: await upgradeReport(result, { defaults, designs }) };
+  return { result, report: await upgradeReport(result, { defaults, designs, concepts }) };
 }
 
 /**
@@ -2296,6 +2356,7 @@ async function runDoctorCommand(root, options) {
   const hosted = (await workspaceProvider(root))?.kind === "hosted";
   const branch = hosted ? null : await currentBranch(workspace.repoRoot);
   const toolkitSelected = await readInstalledToolkitVersion(workspace.designSystemRoot);
+  const conceptCatalog = await readConceptCatalog(workspace.designSystemRoot);
   const designCatalog = await readDesignCatalog(workspace.designSystemRoot);
   const designPages = designCatalog.designs.reduce((sum, design) => sum + design.pages.length, 0);
   const starterRecord = await readStarterRecord(workspace.designSystemRoot);
@@ -2311,6 +2372,7 @@ async function runDoctorCommand(root, options) {
     system: { id: workspace.manifest.systemId, name: workspace.manifest.name, version: workspace.manifest.version },
     toolkit: { selected: toolkitSelected, running: runtimeIdentity.version, runtime: isBinaryRuntime() ? "binary" : "npm" },
     media: { assets: workspace.mediaCatalog.assets.length },
+    concepts: { setUp: conceptCatalog.exists, concepts: conceptCatalog.concepts.length },
     designs: { setUp: designCatalog.exists, designs: designCatalog.designs.length, pages: designPages },
     // Below the floor doctor only reports (with belowFloor true): the system
     // still builds and stays editable until it is regenerated.
@@ -2337,6 +2399,7 @@ async function runDoctorCommand(root, options) {
     output(`Toolkit selected: ${toolkitSelected}`);
     output(`Toolkit running: ${runtimeIdentity.version} (${isBinaryRuntime() ? "binary" : "npm"})`);
     output(`Media assets: ${workspace.mediaCatalog.assets.length}`);
+    output(`Concepts: ${conceptCatalog.exists ? conceptCatalog.concepts.length : "not set up (timds concepts init)"}`);
     output(`Designs: ${designCatalog.exists ? `${designCatalog.designs.length} design${designCatalog.designs.length === 1 ? "" : "s"}, ${designPages} pages` : "not set up (timds designs init)"}`);
     output(`Starter: ${!starterSystem ? "not a starter system" : report.starter.belowFloor ? `below the floor: it predates starter levels and must be regenerated from the current starter (upgrade, starter sync, starter migrate and feed refuse it)` : `synced with ${starterRecord.version}; plumbing ${starterRecord.plumbing === "toolkit" ? "is the toolkit's (every upgrade brings it to stock)" : "is recorded (a customized file is kept until starter sync --force names it)"}; level ${report.starter.level} of ${report.starter.current}${report.starter.behind ? ` (${report.starter.behind} behind: timds starter status)` : ""}`}`);
     output(`Video: ${workspace.manifest.video ? "enabled" : "disabled"}`);
@@ -2507,13 +2570,26 @@ export async function runCli(argv) {
     const joinRoot = invitedHost && !options.root && !options.principalId ? path.resolve(`session-${String(invitation.sessionId).slice(0, 8)}`) : root;
     if (!options.json && ["start", "join"].includes(operation)) output(`TimDS ${operation}: fetching workspace${invitedHost ? ` from ${invitedHost}` : ""}...`);
     const result = await runHostedCommand(operation, { ...options, root: command === "start" && !options.root ? path.resolve(String(positional[0] || "").split("/").at(-1) || ".") : command === "join" ? joinRoot : root, systemId: command === "start" ? positional[0] : options.systemId, version: command === "rollback" ? positional[0] : options.version, sessionId: command === "join" ? positional[0] : undefined, name: command === "draft" ? positional[1] : undefined, note: options.note || options.message });
-    if (options.json) output(JSON.stringify(result, null, 2));
+    // The session this folder holds: say where its work is looked at, the
+    // local preview first, instead of a bare address of the hosted copy.
+    const sessionRoot = ["start", "join", "pull", "update", "status", "claim"].includes(operation) && !options.principalId && result.session?.id
+      ? await findHostedRoot(command === "start" ? path.resolve(options.root || String(positional[0] || "").split("/").at(-1) || ".") : command === "join" ? joinRoot : root).catch(() => null) : null;
+    const preview = sessionRoot && existsSync(path.join(sessionRoot, ".timds", "session.json"))
+      ? await workspacePreview(sessionRoot, { liveUrl: result.session.liveUrl || null }).catch(() => null) : null;
+    if (options.json) output(JSON.stringify(preview ? { ...result, preview } : result, null, 2));
     else if (result.conflicts?.length) output(`Conflicts: ${result.conflicts.map(value => typeof value === "string" ? value : `${value.path}${value.key ? `#${value.key}` : ""}`).join(", ")}. Local files were preserved; edit each file, then run timds update --resolve PATH (repeat per conflict).`);
     else if (operation === "whoami") output(`${result.portal}: signed in as ${result.principal.name || result.principal.id} (${result.principal.type}) ${result.principal.id}`);
-    else if (operation === "systems") { for (const system of result.systems || []) output(`${system.systemId}  ${system.name}`); if (!result.systems?.length) output(`No design systems are shared with you on ${result.portal}. Ask the host administrator for access.`); }
+    else if (operation === "systems") {
+      const stages = { concept: "Concept", "design-system": "Design system" };
+      for (const system of result.systems || []) {
+        const stage = Object.hasOwn(stages, system.stage) ? stages[system.stage] : "Stage unavailable";
+        output(`${system.systemId}  ${system.name}  [${stage}]`);
+      }
+      if (!result.systems?.length) output(`No design systems are shared with you on ${result.portal}. Ask the host administrator for access.`);
+    }
     else if (operation === "principals") { for (const principal of result.principals || []) output(`${principal.id}  ${principal.type}  ${principal.name}`); if (!result.principals?.length) output("No principals can be invited into this design system."); }
     else if (operation === "diagnostics") { for (const line of describeSessionDiagnostics(result)) output(line); }
-    else { output(`TimDS ${operation}: ${result.session?.status || "complete"}${result.session?.id ? ` (${result.session.id})` : ""}`); if (["history", "status", "active-work", "claim", "draft-list", "rollback"].includes(operation)) output(JSON.stringify(result, null, 2)); if (result.session?.liveUrl) output(`Live: ${result.session.liveUrl}`); }
+    else { output(`TimDS ${operation}: ${result.session?.status || "complete"}${result.session?.id ? ` (${result.session.id})` : ""}`); if (["history", "status", "active-work", "claim", "draft-list", "rollback"].includes(operation)) output(JSON.stringify(result, null, 2)); if (preview) { for (const line of previewLines(preview, { cli: cliName(), started: !["start", "join"].includes(operation) })) output(line); } else if (result.session?.liveUrl) output(`Live: ${result.session.liveUrl}`); }
     if (!options.json && result.sitePreviewUrl) output(`Site preview: ${result.sitePreviewUrl}`);
     if (!options.json && command === "start") {
       output(`Workspace: ${path.resolve(options.root || String(positional[0]).split("/").at(-1))}`);
@@ -2646,6 +2722,15 @@ export async function runCli(argv) {
       ? `Record: ${path.relative(result.designSystemRoot, result.record)}. Review the diff, then commit; every timds upgrade keeps this starter current from now on.`
       : "Nothing to change; this starter is current.");
     return result;
+  }
+  if (command === "concepts") {
+    const [action, input] = positional;
+    const init = action === "init" && positional.length === 1 && !options.id;
+    if (!init && !(action === "add" && positional.length === 2)) throw new Error("Usage: timds concepts init | concepts add PATH [--id ID]");
+    const source = init ? path.join(packageRoot, "templates/starter/src/concepts/sample") : path.resolve(input);
+    const destination = await addConcept(root, source, options.id ?? path.basename(source));
+    output(`Brand concept added: ${destination}`);
+    return { destination };
   }
   if (command === "designs") {
     const [designsCommand = "init"] = positional;
@@ -2802,6 +2887,10 @@ export async function runCli(argv) {
       output(`Website designs: ${result.designs.designCount} design${result.designs.designCount === 1 ? "" : "s"}, ${result.designs.pageCount} page${result.designs.pageCount === 1 ? "" : "s"}, ${result.designs.stateCount} state${result.designs.stateCount === 1 ? "" : "s"}, ${result.designs.journeyCount} journey${result.designs.journeyCount === 1 ? "" : "s"}`);
       for (const warning of result.designs.warnings ?? []) output(`Warning: ${warning}`);
     }
+    if (result.concepts?.document) {
+      output(`Brand concepts: ${result.concepts.document.count} (${result.concepts.document.approved ?? "none approved"})`);
+      for (const warning of result.concepts.warnings) output(`Warning: ${warning}`);
+    }
     if (result.bundle?.enabled) output(describeBundle(result.bundle.document));
     if (result.changelog?.written?.length) {
       const { releaseCount, entryCount, unreleasedCount } = result.changelog;
@@ -2813,12 +2902,17 @@ export async function runCli(argv) {
     }
     for (const warning of result.video?.warnings ?? []) output(`Warning: ${warning}`);
     if (result.video) output(`Video contract: ${result.video.productionCount} production${result.video.productionCount === 1 ? "" : "s"}`);
+    // Name the pages this workspace changed on the preview that shows them.
+    const preview = await workspacePreview(result.designSystemRoot, { manifest: result.manifest }).catch(() => null);
+    if (preview && (preview.local || preview.routes.length)) for (const line of previewLines(preview, { cli: cliName() })) output(line);
     return result;
   }
   if (command === "publish") {
     if (options.timeoutSeconds !== undefined && !options.waitSite) throw new Error("--timeout-seconds requires --wait-site for publication.");
     if (options.waitSite && options.dryRun) throw new Error("--wait-site requires a publication; drop --dry-run.");
-    if (options.submission || (await workspaceProvider(root))?.kind === 'hosted') {
+    const hosted = options.submission || (await workspaceProvider(root))?.kind === 'hosted';
+    if (options.kitApprovalId !== undefined && !hosted) throw new Error('--kit-approval-id requires a hosted publication.');
+    if (hosted) {
       const result = await runHostedCommand('publish', { ...options, root, reportSite: true, siteTimeoutMs: siteTimeoutMs(options.timeoutSeconds),
         onPublished: options.json ? undefined : publication => output(`Published: ${publication.result?.publicRoot || publication.id}`),
         onSummary: summary => {
@@ -2867,9 +2961,10 @@ export async function runCli(argv) {
     const workspace = await loadWorkspace(root);
     if (!options.skipBuild) await runWorkspaceCommand(workspace, "build");
     await buildWorkspaceDesigns(workspace);
+    const concepts = await buildConcepts(workspace.designSystemRoot, { manifest: workspace.manifest });
     const changelog = await buildWorkspaceChangelog(workspace);
     await buildWorkspaceBundle(workspace);
-    const result = await extractWorkspace(workspace, { changelog: changelog.rendered });
+    const result = await extractWorkspace(workspace, { changelog: changelog.rendered, concepts });
     if (!result.enabled) {
       if (options.publish) throw new Error("Cannot publish the machine index: extraction is disabled by timds.json machine.enabled");
       output("Machine extraction is disabled by timds.json machine.enabled.");
@@ -2889,6 +2984,7 @@ export async function runCli(argv) {
       if (published.brandUrl) output(`Published brand kit: ${published.brandUrl}`);
       if (published.formatsUrl) output(`Published asset formats: ${published.formatsUrl}`);
       if (published.llmsUrl) output(`Published agent docs: ${published.llmsUrl} (+${published.docCount} page mirrors${published.llmsFullUrl ? ", llms-full.txt" : ""})`);
+      if (published.conceptsUrl) output(`Published brand concepts: ${published.conceptsUrl}`);
       if (published.designsUrl) output(`Published website designs: ${published.designsUrl}`);
       if (published.changelogUrl) output(`Published changelog: ${published.changelogUrl}`);
       if (published.bundleUrl) output(`Published consumer bundle: ${published.bundleUrl} (${published.bundleFiles} file${published.bundleFiles === 1 ? "" : "s"}; pinned copy at ${published.bundleVersionedUrl})`);
@@ -2909,6 +3005,9 @@ export async function runCli(argv) {
       server.listen(port, "127.0.0.1", resolve);
     });
     output(`TimDS preview: http://127.0.0.1:${port}/`);
+    await recordLocalPreview(checked.designSystemRoot, server);
+    const preview = await workspacePreview(checked.designSystemRoot, { manifest: checked.manifest }).catch(() => null);
+    if (preview?.routes.length) for (const line of previewLines({ ...preview, hosted: null }, { cli: cliName() })) output(line);
     return new Promise((resolve) => {
       const close = () => server.close(resolve);
       process.once("SIGINT", close);
@@ -2989,7 +3088,18 @@ export async function runCli(argv) {
     const result = await submitWorkspace(root, message, options);
     if (result.apiVersion === 1) {
       if (result.conflicts?.length || result.stale) { output(JSON.stringify(result, null, 2)); process.exitCode = 1; return result; }
-      output(options.json ? JSON.stringify(result, null, 2) : result.dryRun ? "Dry run: hosted change set prepared." : `Submitted ${result.submission?.id || result.session?.id}.${result.submission?.previewUrl ? ` Preview: ${result.submission.previewUrl}` : ""}`);
+      // The frozen Preview opens on the pages this session changed.
+      const frozen = result.submission?.previewUrl;
+      const work = frozen && !result.dryRun ? await workspacePreview(await findHostedRoot(root)).catch(() => null) : null;
+      const changedPages = (work?.routes ?? []).map((entry) => previewAddress(frozen, entry.route)).filter(Boolean);
+      const previews = changedPages.length ? changedPages : frozen ? [frozen] : [];
+      if (options.json) output(JSON.stringify(changedPages.length ? { ...result, preview: { submission: changedPages } } : result, null, 2));
+      else if (result.dryRun) output("Dry run: hosted change set prepared.");
+      else {
+        output(`Submitted ${result.submission?.id || result.session?.id}.${previews.length ? ` Preview: ${previews[0]}` : ""}`);
+        for (const url of previews.slice(1)) output(`Preview: ${url}`);
+        if (work?.more) output(`Preview: ${work.more} more changed page${work.more === 1 ? "" : "s"} under ${frozen}`);
+      }
       return result;
     }
     if (result.dryRun) {

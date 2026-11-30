@@ -116,6 +116,12 @@ Replace the samples with this system's content; a separate product ports them,
 and an optional workspace EmDash site renders their source directly. An upgrade keeps shared plumbing current and preserves these
 authored values and pages.
 
+## Brand concepts
+
+A concept is a proposal stored in `src/concepts/<id>/concept.json` beside its pieces. Take colors, fonts and media from the system. Read a concept to learn the direction and its reasons, or because the task is about that concept.
+
+Review the directions under `/concepts/`. Add a proposal with `__TIMDS_CLI__ concepts add PATH [--id ID]` or seed the sample in an existing system with `__TIMDS_CLI__ concepts init`. Mark at most one concept approved. Put a card into a page with `{{concept:ID}}`, list the approved direction with `{{concepts:approved}}`, and run `__TIMDS_CLI__ check`. All concepts travel with the published artifact.
+
 ## Website designs
 
 The system is designer-owned down to the pages. A whole website, or any set
@@ -526,9 +532,12 @@ additionally needs its host catalog lineage updated before publication;
 
 Humans direct work, inspect status/history, publish and roll back. The agent
 follows the installed hosted skill through the CLI: start or join a session,
-read `active-work`, claim paths, then update and submit with `--note INTENT`.
+edit, check, and submit with `--note INTENT`. In a shared session it first
+reads `active-work`, claims paths, and shares work in progress with `update`.
 Claims are advisory. A named draft has members and no expiry; `start --draft
 NAME` targets it. `status --json` and `history --json` expose structured session
 results. Resolve exactly the returned conflict with
 `update --resolve 'PATH#KEY=mine|theirs' --note INTENT`; never replace unrelated
-changes. Return the live URL and frozen submission preview to the human.
+changes. The human looks at the local preview (`dev`) at the `Preview:`
+address `check` prints for each changed page; `submit` prints the same pages
+on the frozen submission preview.

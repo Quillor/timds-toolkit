@@ -9,10 +9,16 @@
 //
 // One tool surface, two transports: `timds mcp read` serves it over stdio
 // against the current checkout's `dist/`, a published base URL, or a named
-// draft snapshot, and a host
-// registers the same tools on its own server with
-// `registerDesignSystemReadTools`, resolving each call's `systemId` and
-// `version` or `draft` to a derived layer.
+// draft snapshot, and a host registers the same tools on its own server,
+// resolving each call's `systemId` and `version` or `draft` to a derived
+// layer.
+//
+// The definitions live in `read-tools.mjs`, which imports no Node builtin
+// and no MCP SDK so a host on another runtime can bundle it
+// (`scripts/check-read-tools.mjs` enforces that). This module is the Node
+// entry: `registerDesignSystemReadTools` registers those definitions with the
+// MCP SDK and the toolkit's Zod, and the stdio server is the only part that
+// touches the workspace, the filesystem or the network.
 
 import { promises as fs } from "node:fs";
 import process from "node:process";
@@ -109,11 +115,12 @@ export async function createDesignSystemReadMcpServer({ root = process.cwd(), pu
   }
   if (published) {
     // Fail fast on a base that publishes nothing.
-    await fetchDerivedLayer(published, { fetchImpl });
+    await fetchDerivedLayer(published, { fetchImpl, documents: [] });
     registerDesignSystemReadTools(server, {
-      resolveSystem: async ({ version, draft: requestedDraft } = {}) => {
+      // `documents` keeps reads that need no concepts from requesting concepts.json.
+      resolveSystem: async ({ version, draft: requestedDraft } = {}, documents) => {
         if (requestedDraft) throw new Error("Start the read server with --draft NAME --system-id ID to read a draft");
-        const layer = await fetchDerivedLayer(published, { fetchImpl });
+        const layer = await fetchDerivedLayer(published, { fetchImpl, documents });
         checkVersion(layer, version);
         return { layer, media: null, published: layer.system?.version ?? null, pinned: null };
       },
