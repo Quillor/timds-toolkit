@@ -2233,7 +2233,7 @@ ${SITE_USAGE}
   timds draft list [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds draft close NAME [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds submit --note INTENT [--root PATH] [--portal-url URL] [--dry-run] [--json]
-  timds publish [--submission ID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
+  timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
   timds rollback VERSION [--system-id ID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
   timds extract --publish [--root PATH] [--skip-build] [--portal-url URL] [--source-commit SHA]
   timds assets add FILE --publish [--root PATH] [--key LOGICAL_KEY] [--title TEXT] [--tags a,b] [--content-type TYPE] [--ffprobe-path PATH] [--portal-url URL] [--source-id UUID]
@@ -2897,7 +2897,9 @@ export async function runCli(argv) {
   if (command === "publish") {
     if (options.timeoutSeconds !== undefined && !options.waitSite) throw new Error("--timeout-seconds requires --wait-site for publication.");
     if (options.waitSite && options.dryRun) throw new Error("--wait-site requires a publication; drop --dry-run.");
-    if (options.submission || (await workspaceProvider(root))?.kind === 'hosted') {
+    const hosted = options.submission || (await workspaceProvider(root))?.kind === 'hosted';
+    if (options.kitApprovalId !== undefined && !hosted) throw new Error('--kit-approval-id requires a hosted publication.');
+    if (hosted) {
       const result = await runHostedCommand('publish', { ...options, root, reportSite: true, siteTimeoutMs: siteTimeoutMs(options.timeoutSeconds),
         onPublished: options.json ? undefined : publication => output(`Published: ${publication.result?.publicRoot || publication.id}`),
         onSummary: summary => {

@@ -64,7 +64,9 @@ A designer who works on several systems runs the command once per system:
 the designer skills are shared and each system gets its own `timds-<system>`
 skill, and `timds systems` lists the ids to use. Each row shows **Concept**
 or **Design system**. Customer concepts become design systems when the approved
-kit is published. Older hosts show **Stage unavailable**. Use
+kit is published. To publish a finished kit from a manual session, use
+`timds publish --kit-approval-id <UUID>` with the latest published customer approval.
+Older hosts show **Stage unavailable**. Use
 `timds systems --json` to read the host's `stage` field (`concept` or
 `design-system`) across the whole list in one request.
 Installed skills are files and do not update themselves, while the CLI
