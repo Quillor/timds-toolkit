@@ -895,7 +895,7 @@ async function planConsumerManagedState(repoRoot, manifest, previous, { defaultB
   const servers = consumerMcpServers({ portalUrl });
   const mcpPlan = await planMcp(repoRoot, servers, previous.mcpServers || {}, force, preserveLegacyConnector);
   const legacy = mcpPlan.statuses.some(entry => entry.status === "kept-legacy");
-  const pipelineOrigin = !legacy && portalUrl ? new URL(portalUrl).origin : null;
+  const pipelineOrigin = portalUrl && (!legacy || previous.pipelineOrigin) ? new URL(portalUrl).origin : null;
   const files = await consumerManagedFiles(manifest, { defaultBranch, mode, portalUrl: pipelineOrigin });
   const filePlan = await planManagedFiles(repoRoot, files, previous.managedFiles || {}, force);
   const launchPlan = await planLaunch(repoRoot, await consumerLaunchConfigurations(manifest), previous.launchConfigurations || {}, force);
@@ -1046,7 +1046,8 @@ export async function initializeConsumer(rootInput = process.cwd(), { force = fa
     if (!published) throw new Error("--draft-preview requires a published consumer");
     const modulePath = ".timds/draft-preview.mjs";
     const runtime = await fs.readFile(path.join(packageRoot, "src/consumer-draft-preview.mjs"), "utf8");
-    const moduleContent = `${runtime}\ninstallDraftPreview(${JSON.stringify({ source: published.systemId, portalUrl: portalUrl || DEFAULT_PORTAL_URL })});\n`;
+    const previewOrigin = new URL(portalUrl || DEFAULT_PORTAL_URL).origin;
+    const moduleContent = `${runtime}\ninstallDraftPreview(${JSON.stringify({ source: published.systemId, portalUrl: previewOrigin })});\n`;
     const indexPath = path.join(repoRoot, "index.html");
     const html = await fs.readFile(indexPath, "utf8").catch(error => { if (error.code === "ENOENT") return null; throw error; });
     if (html !== null && !html.includes('data-timds-draft-preview') && !html.includes('</head>')) throw new Error("index.html has no </head> for the optional draft preview module");
@@ -1150,22 +1151,17 @@ export async function initializeConsumer(rootInput = process.cwd(), { force = fa
 async function installedPortalUrl(repoRoot) {
   const installation = await readJsonFile(path.join(repoRoot, CONSUMER_INSTALLATION_PATH), CONSUMER_INSTALLATION_PATH);
   const previous = installation?.consumer;
-  if (previous?.pipelineOrigin) return previous.pipelineOrigin;
+  if (!previous) return process.env.TIMDS_PORTAL_URL || null;
+  // A recorded null is a local-only installation. Changing the shell's host
+  // must not enable a connector or redirect a future pipeline upload.
+  if (Object.hasOwn(previous, "pipelineOrigin")) return previous.pipelineOrigin;
   const config = await readJsonFile(path.join(repoRoot, CONSUMER_MCP_PATH), CONSUMER_MCP_PATH);
   const connector = config?.mcpServers?.[CONSUMER_MCP_SERVER_NAME];
   // A previously recorded, unmodified connector can supply its owner's selection.
   // A customized connector has no authority to redirect the workflow credential.
-  if (!connector || sha256(JSON.stringify(connector)) !== previous?.mcpServers?.[CONSUMER_MCP_SERVER_NAME]) {
-    return process.env.TIMDS_PORTAL_URL || null;
-  }
-  const url = connector.url;
-  try {
-    const parsed = new URL(String(url));
-    if (["http:", "https:"].includes(parsed.protocol)) return parsed.origin;
-  } catch {
-    // No installed origin. Use the configured host if one was supplied.
-  }
-  return process.env.TIMDS_PORTAL_URL || null;
+  if (!connector || sha256(JSON.stringify(connector)) !== previous.mcpServers?.[CONSUMER_MCP_SERVER_NAME] || !URL.canParse(connector.url)) return null;
+  const parsed = new URL(connector.url);
+  return ["http:", "https:"].includes(parsed.protocol) ? parsed.origin : null;
 }
 
 /**

@@ -182,10 +182,10 @@ jobs:
           set -euo pipefail
           git show "$WORKFLOW_SHA:.github/timds/product-build.sh" | bash
       - name: Install the product
-        shell: bash -c 'docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: npm ci
       - name: Check the manifest and the pin
-        shell: bash -c 'docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: npm run timds -- consumer check
       - &stop_product
         name: Stop the product build container
@@ -200,6 +200,8 @@ jobs:
     if: needs.check.result == 'success' && needs.gate.outputs.apps != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      APP: ${{ matrix.app }}
     permissions:
       contents: read
     strategy:
@@ -260,13 +262,11 @@ jobs:
           fi
       - *product_container
       - name: Install the product
-        shell: bash -c 'docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: npm ci
       - name: Build the preview
         id: preview
-        env:
-          APP: ${{ matrix.app }}
-        shell: bash -c 'docker exec -w /tmp/work -e APP -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: |
           set -euo pipefail
           npm run timds -- consumer preview --app "$APP" --base "origin/${BASE_REF}" --pull-request "$PULL_REQUEST" --output "$RUNNER_TEMP/review"

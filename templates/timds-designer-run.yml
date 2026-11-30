@@ -40,6 +40,8 @@ jobs:
       branch: ${{ inputs.branch }}
       default_branch: ${{ github.event.repository.default_branch }}
       start_sha: ${{ steps.decide.outputs.start_sha }}
+      branch_head: ${{ steps.decide.outputs.branch_head }}
+      commit_date: ${{ steps.decide.outputs.commit_date }}
       issue: ${{ inputs.issue }}
       pull_request: ${{ steps.decide.outputs.pull_request }}
       requires_host: ${{ steps.selection.outputs.requires_host }}
@@ -60,13 +62,16 @@ jobs:
           fi
           if [[ -n "$NUMBER" ]]; then
             [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
-            start_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" | jq -er --arg branch "$BRANCH" --arg repo "$GITHUB_REPOSITORY" 'select(.state == "open" and .head.ref == $branch and .head.repo.full_name == $repo) | .head.sha')"
+            branch_head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" | jq -er --arg branch "$BRANCH" --arg repo "$GITHUB_REPOSITORY" 'select(.state == "open" and .head.ref == $branch and .head.repo.full_name == $repo) | .head.sha')"
           else
-            start_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" | jq -r --arg ref "refs/heads/$BRANCH" '.[] | select(.ref == $ref) | .object.sha')"
-            if [[ -z "$start_sha" ]]; then start_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha')"; fi
+            branch_head="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" | jq -r --arg ref "refs/heads/$BRANCH" '.[] | select(.ref == $ref) | .object.sha')"
           fi
+          start_sha="$branch_head"
+          if [[ -z "$start_sha" ]]; then start_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha')"; fi
           [[ "$start_sha" =~ ^[a-f0-9]{40}$ ]]
-          printf 'allowed=true\nstart_sha=%s\npull_request=%s\n' "$start_sha" "$NUMBER" >> "$GITHUB_OUTPUT"
+          printf 'allowed=true\nstart_sha=%s\nbranch_head=%s\npull_request=%s\n' "$start_sha" "$branch_head" "$NUMBER" >> "$GITHUB_OUTPUT"
+          # A writer retry after a successful push must recreate the same commit.
+          date -u '+commit_date=%Y-%m-%dT%H:%M:%SZ' >> "$GITHUB_OUTPUT"
 
       - name: Check notes configuration
         id: notes_config
@@ -375,10 +380,10 @@ jobs:
             docker exec -w /tmp/work -i timds-product git apply --index --whitespace=nowarn - < "$patch"
           fi
       - name: Install the product
-        shell: bash -c 'docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: npm ci
       - name: Validate the design surface
-        shell: bash -c 'docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"' _ {0}
+        shell: timds-product-shell "{0}"
         run: |
           set -euo pipefail
           check_args=(--designer --base "origin/${BASE_REF}")
@@ -430,6 +435,9 @@ jobs:
           BRANCH: ${{ needs.gate.outputs.branch }}
           DEFAULT_BRANCH: ${{ needs.gate.outputs.default_branch }}
           HEAD_SHA: ${{ needs.gate.outputs.start_sha }}
+          BRANCH_HEAD: ${{ needs.gate.outputs.branch_head }}
+          GIT_AUTHOR_DATE: ${{ needs.gate.outputs.commit_date }}
+          GIT_COMMITTER_DATE: ${{ needs.gate.outputs.commit_date }}
           CODEX_RESULT: ${{ needs.edit.outputs.result }}
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ needs.gate.outputs.issue }}
@@ -441,7 +449,11 @@ jobs:
           summary="$(printf '%s' "$CODEX_RESULT" | jq -er '.summary')"
           if git diff --cached --quiet "$HEAD_SHA" --; then exit 0; fi
           sha="$(git -c user.name='TimDS design changes' -c user.email='timds-design-changes@users.noreply.github.com' commit-tree "$(git write-tree)" -p "$HEAD_SHA" -m "Design: ${TITLE:-Update website}")"
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "${sha}:refs/heads/${BRANCH}"
+          # The commit has exactly HEAD_SHA as its parent. Create the branch only
+          # if still absent, or append to the exact head selected before editing.
+          [[ -z "$BRANCH_HEAD" || "$BRANCH_HEAD" == "$HEAD_SHA" ]]
+          ref="refs/heads/$BRANCH"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --force-with-lease="$ref:$BRANCH_HEAD" origin "$sha:$ref"
           pull_request="$EXISTING_PR"
           if [[ -z "$pull_request" ]]; then
             pull_request="$(gh pr list --repo "$REPOSITORY" --head "$BRANCH" --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].number // empty')"

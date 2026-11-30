@@ -15,3 +15,13 @@ docker run --detach --name timds-product --user "$(id -u):$(id -g)" \
   --env PATH=/tmp/timds-home/.local/bin:/usr/local/bin:/usr/bin:/bin \
   timds-product sleep infinity
 docker exec --workdir /tmp timds-product sh -ec 'mkdir -p /tmp/timds-home /tmp/work && cp -R /input/. /tmp/work/'
+
+# Actions invokes its custom shell directly with the generated step script's path.
+bin="$RUNNER_TEMP/timds-product-bin"
+mkdir -p "$bin"
+cat > "$bin/timds-product-shell" <<'SHELL'
+#!/usr/bin/env bash
+exec docker exec -w /tmp/work -i timds-product bash -euo pipefail -s < "$1"
+SHELL
+chmod +x "$bin/timds-product-shell"
+echo "$bin" >> "$GITHUB_PATH"

@@ -184,7 +184,7 @@ jobs:
           fi
           [[ "$branch" != "$default_branch" ]] || deny "The default branch cannot receive a designer change."
           git check-ref-format --branch "$branch" >/dev/null || deny "Invalid branch."
-          [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || app=""
+          [[ -z "$app" || "$app" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || deny "Invalid app name."
           {
             echo "allowed=true"
             echo "app=${app}"

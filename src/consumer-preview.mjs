@@ -93,8 +93,8 @@ a checkout or workspace source is needed for side-by-side design captures.`;
 
 const noop = () => {};
 
-// The product's install, build, and serve commands run code from the branch
-// under review and its dependencies; they never receive the portal token.
+// Omit the preview credentials when starting product commands, Git commands
+// that may invoke repository hooks, and the capture browser.
 function productEnvironment(env) {
   const { TIMDS_ACCESS_TOKEN: _token, CF_ACCESS_CLIENT_ID: _id, CF_ACCESS_CLIENT_SECRET: _secret, ...rest } = env;
   return rest;
@@ -140,8 +140,8 @@ export function resolvePullRequest(flag, env = process.env) {
 }
 
 async function gitValue(args, cwd) {
-  const result = await execute(["git", ...args], { allowFailure: true, capture: true, cwd }).catch(() => null);
-  return result && result.code === 0 ? result.stdout.trim() || null : null;
+  const result = await gitRun(args, cwd);
+  return result.code === 0 ? result.stdout.trim() || null : null;
 }
 
 async function repositoryProvenance(repoRoot, env) {
@@ -846,7 +846,8 @@ const firstLine = (text) => {
 };
 
 async function gitRun(args, cwd) {
-  return execute(["git", ...args], { allowFailure: true, capture: true, cwd }).catch((error) => ({ code: -1, stderr: error.message, stdout: "" }));
+  return execute(["git", ...args], { allowFailure: true, capture: true, cwd, env: productEnvironment(process.env) })
+    .catch((error) => ({ code: -1, stderr: error.message, stdout: "" }));
 }
 
 async function resolveMergeBase(repoRoot, ref) {
@@ -1352,7 +1353,7 @@ export async function buildConsumerPreview(consumer, app, options = {}) {
   const preview = app.preview;
   const mode = consumerPreviewMode(preview);
   const outputDir = path.resolve(options.outputDir || path.join(consumer.repoRoot, ".timds", "preview", app.name));
-  const launchBrowser = options.launchBrowser || (() => launchChrome({ allowDownload: options.allowBrowserDownload ?? true }));
+  const launchBrowser = options.launchBrowser || (() => launchChrome({ allowDownload: options.allowBrowserDownload ?? true, env: commandEnv }));
   const captureTimeoutMs = options.captureTimeoutMs ?? 60_000;
   const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
   const compareRef = options.base ? String(options.base) : null;

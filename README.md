@@ -1053,8 +1053,8 @@ runner resolves the addressed IDs after a successful push. It uses the official
 v1 release of `openai/codex-action`, pinned by commit, with `workspace-write` and `drop-sudo`.
 
 To upgrade a consumer, run `npm run timds -- upgrade` at the product root:
-it refreshes both consumer skills, the two consumer workflows, their standalone pipeline helper, and the tracked
-launch and MCP entries from the installed toolkit, replacing only what nobody
+it refreshes both consumer skills, the preview, designer-change and designer-run
+workflows, their helpers in `.github/timds/`, and the tracked launch and MCP entries from the installed toolkit, replacing only what nobody
 edited since TimDS wrote it (customized files are refused, customized entries
 kept, until `--force`), and records the new version in
 `.timds/installation.json`. Upgrading an unmodified preview workflow adopts

@@ -261,12 +261,14 @@ npm run timds -- consumer check --base origin/__DEFAULT_BRANCH__
    `.agents/skills/timds-consume-design-system/`,
    `.agents/skills/timds-update-design-system/` and `.timds/`, the
    `.claude/skills` link, `.github/workflows/timds-consumer-preview.yml`,
-   `.github/workflows/timds-designer-change.yml`, and the TimDS entries in
+   `.github/workflows/timds-designer-change.yml`,
+   `.github/workflows/timds-designer-run.yml`, their helpers in
+   `.github/timds/`, and the TimDS entries in
    `.mcp.json` and `.claude/launch.json`) without separate authorization.
 
 ## In the designer-change workflow
 
-When this skill runs inside `.github/workflows/timds-designer-change.yml`, the
+When the designer-change workflow calls the designer-run workflow, the
 run is non-interactive: do not ask questions; make reasonable assumptions and
 state them in the pull request description. There is no local browser pane;
 skip **Look at it**. The preview workflow publishes a review page only when
