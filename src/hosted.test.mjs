@@ -1,8 +1,10 @@
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 import { promisify } from "node:util";
 import test from "node:test";
 import { HOST_API_VERSION, SESSION_FILE, runHostedCommand, sessionChanges, sessionReference, hostedPath, createHostProvider } from "./hosted.mjs";
@@ -323,14 +325,16 @@ test("MCP submission shares the hosted changelog gate", async (t) => {
 
 test('hosted publish resolves the current submission, confirms, polls and closes local session metadata', async t => {
   const f = await fixture(t); const calls = []; let confirmed = false;
+  const kitApprovalId = "55555555-5555-4555-8555-555555555555";
   const fetchImpl = async (url, request) => {
     const body = request.body && JSON.parse(request.body); calls.push({ url, body });
     if (url.endsWith('/status')) return response({ apiVersion: 1, submissions: [{ id: 'submitted', status: 'submitted' }] });
-    if (body?.preflight) return response({ apiVersion: 1, preflight: { submissionId: 'submitted', sessionId: 'session-1', systemId: 'example/core', version: '1.0.1', previewUrl: 'https://preview.example' } });
+    if (url.endsWith('/publish')) assert.equal(body.kitApprovalId, kitApprovalId);
+    if (body?.preflight) return response({ apiVersion: 1, preflight: { kitApprovalId, submissionId: 'submitted', sessionId: 'session-1', systemId: 'example/core', version: '1.0.1', previewUrl: 'https://preview.example' } });
     if (url.endsWith('/publish')) { assert(confirmed); return response({ apiVersion: 1, publication: { id: 'publication', status: 'queued' } }); }
     return response({ apiVersion: 1, publication: { id: 'publication', status: 'published', result: { publicRoot: 'https://public.example' } } });
   };
-  const result = await runHostedCommand('publish', { ...f.options, fetchImpl, wait: async () => {}, confirm: async summary => { assert.equal(summary.version, '1.0.1'); confirmed = true; return true; } });
+  const result = await runHostedCommand('publish', { ...f.options, kitApprovalId, fetchImpl, wait: async () => {}, confirm: async summary => { assert.equal(summary.version, '1.0.1'); confirmed = true; return true; } });
   assert.equal(result.status, 'published');
   assert.equal((await f.state()).session.status, 'closed');
   assert(calls.some(call => call.url.endsWith('/submissions/submitted/publish')));
@@ -350,6 +354,10 @@ test('explicit submission dry run works without a local session and sends no pub
 test('hosted publication refusal and background build failures surface as errors', async t => {
   const f = await fixture(t);
   const options = { ...f.options, submission: 'chosen', yes: true, wait: async () => {} };
+  await assert.rejects(runHostedCommand('publish', { ...options, kitApprovalId: "55555555-5555-4555-8555-555555555555", fetchImpl: async (url, request) => {
+    assert.equal(JSON.parse(request.body).preflight, true);
+    return response({ apiVersion: 1, preflight: { submissionId: 'chosen' } });
+  } }), /host did not confirm the kit approval/);
   await assert.rejects(runHostedCommand('publish', { ...options, fetchImpl: async () => response({ error: 'Publish grant required' }, 403) }), /Publish grant required/);
   await assert.rejects(runHostedCommand('publish', { ...options, fetchImpl: async (url, request) => {
     const body = request.body && JSON.parse(request.body);
@@ -539,13 +547,32 @@ test("systems lists the design systems the signed-in principal can see on the sa
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "timds-systems-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const credentialsPath = path.join(directory, "credentials.json");
-  await saveAccessToken("https://saved.test", "timds_saved", { credentialsPath });
-  const systems = [{ id: "11111111-1111-4111-8111-111111111111", systemId: "example/core", name: "Example Core" }, { id: "22222222-2222-4222-8222-222222222222", systemId: "example/marketing", name: "Example Marketing" }];
+  const systems = [
+    { id: "11111111-1111-4111-8111-111111111111", systemId: "example/core", name: "Core", stage: "design-system" },
+    { id: "22222222-2222-4222-8222-222222222222", systemId: "example/marketing", name: "Marketing", stage: "concept" },
+  ];
   const requests = [];
-  const fetchImpl = async (url, options) => { requests.push({ url, method: options.method, authorization: options.headers.Authorization }); return response({ apiVersion: 1, systems }); };
+  const server = createServer((request, reply) => {
+    requests.push([request.method, request.url, request.headers.authorization]);
+    reply.writeHead(200, { "Content-Type": "application/json" });
+    reply.end(JSON.stringify({ apiVersion: 1, systems }));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const portal = `http://127.0.0.1:${server.address().port}`;
+  await saveAccessToken(portal, "timds_saved", { credentialsPath });
   // No workspace and no portal flag: the saved login selects the host, as for whoami.
-  assert.deepEqual(await runHostedCommand("systems", { root: path.join(directory, "nowhere"), credentialsPath, fetchImpl }), { apiVersion: 1, systems, portal: "https://saved.test" });
-  assert.deepEqual(requests, [{ url: "https://saved.test/api/timds/design-systems", method: "GET", authorization: "Bearer timds_saved" }]);
+  const env = { ...process.env };
+  delete env.TIMDS_ACCESS_TOKEN;
+  delete env.TIMDS_PORTAL_URL;
+  const cli = new URL("../bin/timds.mjs", import.meta.url);
+  const run = async (...flags) => (await promisify(execFile)(process.execPath,
+    [fileURLToPath(cli), "systems", "--root", directory, "--credentials-path", credentialsPath, ...flags], {env})).stdout.trim();
+  assert.deepEqual((await run()).split("\n"), ["example/core  Core  [Design system]", "example/marketing  Marketing  [Concept]"]);
+  assert.deepEqual(JSON.parse(await run("--json")), { apiVersion: 1, systems, portal });
+  delete systems[0].stage;
+  assert.equal((await run()).split("\n")[0], "example/core  Core  [Stage unavailable]");
+  assert.deepEqual(requests, Array(3).fill(["GET", "/api/timds/design-systems", "Bearer timds_saved"]));
 });
 
 test("join attaches an empty folder to an existing session and names a new folder when it cannot", async t => {

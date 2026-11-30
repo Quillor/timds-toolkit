@@ -394,7 +394,7 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
 }
 
 /** The same implementation is called by the CLI and the editing MCP server. */
-export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, yes = false, confirm, onSummary, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit } = {}) {
+export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, kitApprovalId, yes = false, confirm, onSummary, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit } = {}) {
   if (command === "join") {
     // A link's origin selects the host only when nothing explicit does.
     const reference = sessionReference(sessionId);
@@ -479,12 +479,14 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
       selectedSubmission = status.submissions?.find(item => ['submitted', 'publishing', 'published'].includes(item.status))?.id;
       if (!selectedSubmission) throw new Error('This session has no submission to publish; run timds submit first.');
     }
-    const checked = await host.publish(selectedSubmission, { preflight: !dryRun, dryRun });
+    const kit = kitApprovalId === undefined ? {} : { kitApprovalId };
+    const checked = await host.publish(selectedSubmission, { preflight: !dryRun, dryRun, ...kit });
     const summary = checked.preflight || checked;
+    if (kitApprovalId !== undefined && summary.kitApprovalId !== kitApprovalId) throw new Error("The host did not confirm the kit approval for this submission.");
     onSummary?.(summary);
     if (dryRun) return { ...summary, apiVersion: HOST_API_VERSION };
     if (!yes && !(confirm && await confirm(summary))) throw new Error('Publication cancelled; use --yes after reviewing the submission to publish without a prompt.');
-    const response = await host.publish(selectedSubmission, { dryRun: false });
+    const response = await host.publish(selectedSubmission, { dryRun: false, ...kit });
     let publication = response.publication || response;
     const deadline = Date.now() + timeoutMs;
     let pollsRemaining = Math.max(1, Math.ceil(timeoutMs / Math.max(1, pollIntervalMs)));

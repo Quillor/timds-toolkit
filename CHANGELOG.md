@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show each system's concept or design-system stage in `timds systems` when the host supplies it.
+
 - Add brand concepts as authored proposals under `src/concepts/`. Both starters seed a sample and the viewer, Markdown mirrors, `concepts.json` and MCP tools expose the directions independently of the system's tokens. Existing systems can adopt the section with `timds concepts init` or import an authored folder with `timds concepts add`. The concept tools are among the `@dtconcepts/timds/read-tools` definitions, so a host serving that export reads concepts too.
 
 - Export `@dtconcepts/timds/read-tools` for Worker and other HTTP hosts.
