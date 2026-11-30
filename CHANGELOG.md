@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Consumer setup now selects its host with `consumer init --portal-url HOST` or
+  `TIMDS_PORTAL_URL` on first installation. The managed `.mcp.json` HTTP
+  connector uses `/api/timds/mcp`. Run init with the explicit host to migrate
+  a legacy `/api/timds/mcp/read` connector.
+- Consumer previews now use `pull_request_target` for same-repository pull
+  requests. Set `TIMDS_PREVIEWS_ENABLED=true`, match the `TIMDS_PORTAL_URL`
+  repository variable to the installed HTTPS origin and restrict the
+  `timds-pipeline` environment to the default branch. Move
+  `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` (or the legacy
+  `TIMDS_ACCESS_TOKEN`) into that environment. `TIMDS_CONSUMER_ID` selects
+  a follower and `TIMDS_ACCESS_MODE=protected-api` selects direct Access
+  authentication for installations that protect the API routes.
+- Designer changes use `consumer check --designer --base REF`. A fresh runner
+  verifies a proposed patch against the default branch's design surface before
+  pushing. Preview builds run in Docker. Designer requests can continue from
+  full comment feedback when host reads fail. Requests containing only note IDs require verified feedback.
+
 - EmDash workspace template 11 preserves explicit contact-form consent, reuses
   existing Google and Meta browser tags, and lets the site own shared consent updates.
 - Name the page that changed wherever a preview address is printed, and name the local preview first. `check`, the stock dev server, `preview` and the hosted `start`, `join`, `pull`, `update`, `status` and `claim` print a `Preview:` line for each website design page, concept or guidance page the workspace changed, on the local preview while one is running for that workspace and answers; the session's hosted copy follows as `Hosted copy`, labelled as showing only what the last update sent, and replaces the bare `Live:` line. `submit` prints the frozen Preview at the changed pages. `--json` on those hosted commands adds `preview`. A session remembers the paths it has sent as `touched` in its local `.timds/session.json`. The hosted, start, ship and edit skills and the scaffolded agent guide now give the designer the local address of the changed page, and present `claim`, `active-work` and `update` as steps for a shared session: a session started alone goes from edit to check to submit.

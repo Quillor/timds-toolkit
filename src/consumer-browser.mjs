@@ -224,7 +224,7 @@ function waitForDevtoolsUrl(child, timeoutMs) {
  * Launch headless Chrome and connect to it. Returns `{ capture, close }`;
  * always call `close()`, which kills the process and removes its profile.
  */
-export async function launchBrowser({ allowDownload = true, browserExecutable, launchTimeoutMs = 30_000 } = {}) {
+export async function launchBrowser({ allowDownload = true, browserExecutable, env, launchTimeoutMs = 30_000 } = {}) {
   const executablePath = await resolveBrowserExecutable({ allowDownload, browserExecutable });
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "timds-preview-chrome-"));
   const args = [
@@ -244,7 +244,7 @@ export async function launchBrowser({ allowDownload = true, browserExecutable, l
     ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
     "about:blank",
   ];
-  const child = spawn(executablePath, args, { stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(executablePath, args, { env, stdio: ["ignore", "ignore", "pipe"] });
   let connection;
   const close = async () => {
     connection?.close();

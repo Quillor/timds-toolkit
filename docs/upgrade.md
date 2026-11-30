@@ -35,8 +35,8 @@ the generated artifact in `dist/`; that does not grant upgrade permission to
 rewrite authored pages, styles, documentation, components or `timds.json`.
 
 Consumer repositories have their own smaller boundary: the two consumer
-skills, preview/designer-change workflows, TimDS launch and MCP entries, and
-the installation record. Upgrade retains the product manifest, Design System
+skills, the preview, designer-change and designer-run workflows, their helpers
+in `.github/timds/`, the TimDS launch and MCP entries, and the installation record. Upgrade retains the product manifest, Design System
 pin, other launch/MCP entries and product source. `--version` also selects the
 toolkit dependency and exact lockfile; it does not select a Design System
 release.
