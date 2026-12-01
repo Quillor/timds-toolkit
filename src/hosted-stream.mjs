@@ -17,8 +17,9 @@ ${STREAM_USAGE}
   is the credential: anyone who has it can send events. remove closes a
   sender's address, and the events it delivered stay on the stream. log prints
   one page of events, oldest first, and --after SEQ continues past an event.
-  The host checks keys and limits and answers with its own message. --json
-  prints the host's answer as-is.
+  It also shows what the system's agents wrote to each other, as events whose
+  type begins with agent. The host checks keys and limits and answers with its
+  own message. --json prints the host's answer as-is.
 `;
 // Digits Number() carries exactly; the host decides which numbers it accepts.
 const integer = /^\d{1,15}$/;

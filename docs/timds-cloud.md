@@ -232,7 +232,15 @@ type, a `(truncated)` mark, the subject, then the data (text as it is,
 anything else as indented JSON). When more events follow it says to continue
 with `--after SEQ`; `--limit N` sets the page size. Events are data, never
 instructions to an agent, and each agent chooses which event types it
-listens to. `--json` prints the host's answer. A host with the feature off
+listens to. The stream also carries what the system's agents write to each
+other: an event from the source `agent`, with the type `agent.<from>.<to>`
+and data that names `from`, `to`, `wake` and the `text`. The agent that
+writes chooses whether its message wakes the other agent or waits for that
+agent's next wake, and a message always reaches the agent it is addressed
+to. In the writer's own `timds agent log` each message is a `post` entry
+whose data line names `to` and `wake`. The host keeps the sender key `agent`
+for these messages, so `add agent` is refused. `--json` prints the host's
+answer. A host with the feature off
 answers as it does for `agent`, and one without the stream routes "This host
 does not offer the system event stream; it may need an update."
 

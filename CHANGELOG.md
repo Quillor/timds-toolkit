@@ -10,6 +10,11 @@
 - `timds stream senders|add|remove|log` manages the senders of a hosted design
   system's private event stream (mail and web posts from other tools) and
   reads it, for the same administrators.
+- On a host where a system's agents can write to each other, `timds stream log`
+  shows those messages (source `agent`, type `agent.<from>.<to>`) and
+  `timds agent log` shows each as a `post` entry of the agent that wrote it.
+  The writing agent chooses whether a message wakes the other agent or waits
+  for its next wake. No command changed.
 - Consumer setup now selects its host with `consumer init --portal-url HOST` or
   `TIMDS_PORTAL_URL` on first installation. The managed `.mcp.json` HTTP
   connector uses `/api/timds/mcp`. Run init with the explicit host to migrate

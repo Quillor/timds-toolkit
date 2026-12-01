@@ -1386,7 +1386,10 @@ of events from outside: mail and web posts from other tools.
 `timds stream senders|add|remove` manages who can send, and
 `timds stream log` reads what arrived. `add` prints a sender's web address
 once, and that address is the credential. The same administrators use these
-commands.
+commands. Agents on one system can also write to each other: the agent that
+writes chooses whether its message wakes the other agent or waits for that
+agent's next wake. These messages show in `timds stream log` too, from the
+source `agent` with the type `agent.<from>.<to>`.
 
 Hosted session agents follow the per-system hosted skill and use `@latest`.
 If a workspace enforces a binary selection, use that exact verified executable;
