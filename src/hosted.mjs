@@ -170,6 +170,10 @@ export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch
     agentEvents: (id, key, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
     appendAgentEvent: (id, key, input) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events`, input, 'design-systems'),
     redactAgentEvent: (id, key, seq) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
+    streamEvents: (id, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/stream?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
+    streamSenders: (id) => request("GET", `/${encodeURIComponent(id)}/stream/senders`, undefined, 'design-systems'),
+    createStreamSender: (id, input) => request("POST", `/${encodeURIComponent(id)}/stream/senders`, input, 'design-systems'),
+    deleteStreamSender: (id, key) => request("POST", `/${encodeURIComponent(id)}/stream/senders/${encodeURIComponent(key)}/deletion`, {}, 'design-systems'),
     start: (input) => request("POST", "", input),
     pull: (id) => request("GET", sessionPath(id)),
     submit: (id, input) => request("POST", `${sessionPath(id)}/submit`, input),
@@ -422,13 +426,22 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
   return { ...snapshot, conflicts: [], applied: true };
 }
 
-const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact"];
+const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact", "stream-senders", "stream-add", "stream-remove", "stream-events"];
 
 /** The system agent routes. A system has several agents, each found by its
- * key. The log is read whole, following hasMore with an advancing cursor; the
- * host's own sentence says what a 404 means. */
-async function systemAgentRequest(command, host, system, { key = "main", name, after = 0, limit, event, seq } = {}) {
+ * key, and one event stream with its senders. An agent's log is read whole,
+ * following hasMore with an advancing cursor; the stream is read a page at a
+ * time. The host's own sentence says what a 404 means. */
+async function systemAgentRequest(command, host, system, { key = "main", name, kind, after = 0, limit, event, seq } = {}) {
   try {
+    if (command === "stream-senders") return await host.streamSenders(system);
+    if (command === "stream-add") return await host.createStreamSender(system, { key, kind });
+    if (command === "stream-remove") return await host.deleteStreamSender(system, key);
+    if (command === "stream-events") {
+      const page = await host.streamEvents(system, { after, limit });
+      if (!Array.isArray(page.events)) throw new Error("The host returned no stream event list.");
+      return page;
+    }
     if (command === "agent-list") return await host.agents(system);
     if (command === "agent-create") return await host.createAgent(system, { key, name });
     if (command === "agent-delete") return await host.deleteAgent(system, key);
@@ -448,11 +461,11 @@ async function systemAgentRequest(command, host, system, { key = "main", name, a
     }
   } catch (error) {
     if (error.status !== 404) throw error;
-    // Any other 404 (an unknown system, ask or entry) is shown as the host gave it.
+    // Any other 404 (an unknown system, sender, ask or entry) is shown as the host gave it.
     const missing = error.details?.error;
     const message = missing === "Agent not found" ? `This design system has no agent "${key}"; run timds agent list to see its agents.`
       : missing === "System agents are not enabled on this host" ? "The system agent is not enabled on this host."
-      : missing === "Route not found" ? "This host does not offer system agents; it may need an update." : null;
+      : missing === "Route not found" ? `This host does not offer ${command.startsWith("stream-") ? "the system event stream" : "system agents"}; it may need an update.` : null;
     if (!message) throw error;
     const mapped = new Error(message);
     mapped.status = 404;

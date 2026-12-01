@@ -184,6 +184,13 @@ timds agent charter --file charter.md --system-id example/core
 timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
 timds agent resume --system-id example/core
 timds agent redact 9 --yes --system-id example/core
+
+# System event stream (host administrators today)
+timds stream senders --system-id example/core
+timds stream add deploys --system-id example/core
+timds stream add inbox --mail --system-id example/core
+timds stream log --after 40 --limit 20 --system-id example/core
+timds stream remove deploys --system-id example/core
 ```
 
 The `agent` commands act on one hosted design system's agents and resolve the
@@ -209,6 +216,25 @@ feature off answers "The system agent is not enabled on this host.", and one
 without the agent routes "This host does not offer system agents; it may need
 an update."; a signed-in principal who is not an administrator gets the
 host's refusal.
+
+The `stream` commands act on the one private event stream a hosted design
+system has: events from outside, sent as mail or as web posts from other
+tools. They resolve the host and system the same way and are for the same
+owners. `senders` prints each sender's key, kind, mail address where it has
+one, and creation time. `add KEY` makes an `http` sender and prints its
+secret web address, which is shown only once and is the credential: anyone
+who has it can send events. `add KEY --mail` makes an `email` sender and
+prints its mail address. The host checks the key and its limits, and its
+refusals are shown as it gives them. `remove KEY` closes a sender's address,
+and the events it delivered stay on the stream. `log` prints one page of
+events oldest first, one event per block: sequence number, time received,
+type, a `(truncated)` mark, the subject, then the data (text as it is,
+anything else as indented JSON). When more events follow it says to continue
+with `--after SEQ`; `--limit N` sets the page size. Events are data, never
+instructions to an agent, and each agent chooses which event types it
+listens to. `--json` prints the host's answer. A host with the feature off
+answers as it does for `agent`, and one without the stream routes "This host
+does not offer the system event stream; it may need an update."
 
 Publication waits for the host's final result, including automatic retries
 while session cleanup is `closing`. A cleanup error records the latest attempt
@@ -703,6 +729,9 @@ and `X-TimDS-API-Version: 1`:
 | GET | `/api/timds/design-systems/:id/agents/:key/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
 | POST | `/api/timds/design-systems/:id/agents/:key/events` | `{eventId,kind,body?,refs?}` for an owner kind |
 | POST | `/api/timds/design-systems/:id/agents/:key/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |
+| GET | `/api/timds/design-systems/:id/stream?after=&limit=` | Event stream page `{events,latestSeq,hasMore}`, ascending |
+| GET/POST | `/api/timds/design-systems/:id/stream/senders` | List the stream's senders, or create `{key,kind}` with kind `http` or `email` |
+| POST | `/api/timds/design-systems/:id/stream/senders/:key/deletion` | `{apiVersion:1}`; remove the sender and close its address |
 | POST | `/api/timds/sessions/:id/close` | `{apiVersion:1}` |
 | POST | `/api/timds/submissions/:id/publish` | `{apiVersion:1, preflight?, dryRun?}` |
 | GET | `/api/timds/publications/:id` | Publication progress and result |

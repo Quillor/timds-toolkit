@@ -1381,6 +1381,13 @@ one agent's log and writes the owner's entries (`--agent KEY`, default
 administrators today, checks what they send, and answers that the system
 agent is not enabled when its operator has it off.
 
+**System event stream.** A hosted design system also has one private stream
+of events from outside: mail and web posts from other tools.
+`timds stream senders|add|remove` manages who can send, and
+`timds stream log` reads what arrived. `add` prints a sender's web address
+once, and that address is the credential. The same administrators use these
+commands.
+
 Hosted session agents follow the per-system hosted skill and use `@latest`.
 If a workspace enforces a binary selection, use that exact verified executable;
 never rewrite the installation record to bypass it. Use `npm install` instead

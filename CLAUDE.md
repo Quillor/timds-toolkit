@@ -82,6 +82,8 @@ branch: `version`, `run`, `init`, the hosted session set (`start`, `pull`,
 `systems`, `principals`, `claim`, `active-work`, `draft create|list|close`,
 `rollback`), `agent list|create|delete|status|log|note|answer|charter|pause|resume|redact`
 (the system agent, delegated to `runSystemAgentCli` in `src/hosted-agent.mjs`),
+`stream senders|add|remove|log` (the system event stream, delegated to
+`runSystemStreamCli` in `src/hosted-stream.mjs`),
 `upgrade`, `dependencies check`, `login` and `auth
 login|status|logout`, `skills install`, `defaults`, `designs init`, `starter
 sync|status|migrate`, `shoot`, `feed`, `sever`, `installation adopt`, `doctor`, `brand`,

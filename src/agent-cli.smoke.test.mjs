@@ -33,16 +33,24 @@ const status = {
   nextWake: { at: "2026-12-02T09:00:00.000Z", requestedAt: "2026-12-02T09:00:00.000Z", reason: "Weekly token review" },
   wake: null, held: false, cursor: 1, latestSeq: 4,
 };
+// The system's event stream: one mail text and one posted JSON value.
+const streamed = [
+  { seq: 1, at: "2026-12-01T10:30:01.000Z", source: "inbox", type: "inbox.received", id: randomUUID(), time: "2026-12-01T10:30:00.000Z", subject: "Palette question", truncated: false, data: "Can the accent be warmer?\nThanks." },
+  { seq: 2, at: "2026-12-01T10:30:02.000Z", source: "deploys", type: "deploys.finished", id: "build-7", time: null, subject: null, truncated: true, data: { status: "ok", url: "https://example.com/builds/7" } },
+];
+const senderAddress = "https://studio.example.com/in?t=synthetic-sender-address";
 
-// `refusal` is the sentence a host gives on every agent route: its own when the
-// feature is off, the router's when it is too old to have the routes.
-async function fixture(t, { refusal } = {}) {
+// `refusal` is the sentence a host gives on every agent and stream route: its
+// own when the feature is off, the router's when it is too old to have the
+// routes. `command` is the CLI group the fixture runs.
+async function fixture(t, { refusal, command = "agent" } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "timds-agent-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
   let seq = timeline.length;
   const agents = [main];
   const used = new Set(["main"]);
+  const senders = [];
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -51,6 +59,25 @@ async function fixture(t, { refusal } = {}) {
       authorization: request.headers.authorization, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined };
     requests.push(entry);
     const send = (code, payload) => { response.writeHead(code, { "Content-Type": "application/json" }); response.end(JSON.stringify(payload)); };
+    if (!refusal && entry.path.startsWith(`${base}/stream`)) {
+      const route = `${request.method} ${entry.path.slice(base.length)}`;
+      if (route === "GET /stream") {
+        const page = streamed.filter(item => item.seq > Number(entry.query.get("after"))).slice(0, Number(entry.query.get("limit")) || 100);
+        return send(200, { apiVersion: 1, sourceId, events: page, latestSeq: streamed.length, hasMore: page.at(-1)?.seq < streamed.length });
+      }
+      if (route === "GET /stream/senders") return send(200, { apiVersion: 1, sourceId, senders });
+      if (route === "POST /stream/senders") {
+        // The list carries a mail address, never an http sender's; only this answer has that.
+        const address = entry.body.kind === "email" ? `${entry.body.key}.synthetic@mail.example.com` : null;
+        const sender = { key: entry.body.key, kind: entry.body.kind, address, createdAt: "2026-12-01T11:00:00.000Z", createdBy: main.createdBy };
+        senders.push(sender);
+        return send(201, { apiVersion: 1, sourceId, sender: { ...sender, address: address ?? senderAddress } });
+      }
+      const sender = senders.find(item => route === `POST /stream/senders/${item.key}/deletion`);
+      if (!sender) return send(404, { error: "Sender not found" });
+      senders.splice(senders.indexOf(sender), 1);
+      return send(200, { apiVersion: 1, sourceId, sender });
+    }
     if (refusal || !entry.path.startsWith(`${base}/agents`)) return send(404, { error: refusal ?? "Route not found" });
     if (entry.path === `${base}/agents`) {
       if (request.method === "GET") return send(200, { apiVersion: 1, sourceId, agents });
@@ -83,7 +110,7 @@ async function fixture(t, { refusal } = {}) {
   t.after(() => new Promise(resolve => server.close(resolve)));
   const portal = `http://127.0.0.1:${server.address().port}`;
   const run = async (args, { input = "", code: expected = 0 } = {}) => {
-    const child = spawn(process.execPath, [cli, "agent", ...args, "--system-id", systemId, "--portal-url", portal], {
+    const child = spawn(process.execPath, [cli, command, ...args, "--system-id", systemId, "--portal-url", portal], {
       cwd: directory, env: { ...process.env, TIMDS_ACCESS_TOKEN: "synthetic-cli-token" }, signal: AbortSignal.timeout(10_000),
     });
     const stdout = [];
@@ -174,5 +201,46 @@ test("the agent CLI says when the host has system agents off or lacks them, in o
 
   const old = await fixture(t, { refusal: "Route not found" });
   assert.equal((await old.run(["note", "Hello"], { code: 1 })).stderr, "TimDS: This host does not offer system agents; it may need an update.\n");
+  assert.equal(old.requests.length, 1);
+});
+
+test("the stream CLI manages senders, reads the system's event stream and says when the host has it off", async t => {
+  const { requests, run } = await fixture(t, { command: "stream" });
+  assert.equal((await run(["senders"])).stdout, "This design system has no senders. Add one with timds stream add KEY.\n");
+
+  assert.equal((await run(["add", "deploys"])).stdout, `Added sender deploys (http).\nAddress: ${senderAddress}\nThis address is shown only once and is the credential: anyone who has it can send events to this stream.\n`);
+  const added = requests.at(-1);
+  assert.deepEqual([added.method, added.path, added.version, added.authorization, added.body], ["POST", `${base}/stream/senders`, "1", "Bearer synthetic-cli-token", { key: "deploys", kind: "http", apiVersion: 1 }]);
+  assert.equal((await run(["add", "inbox", "--mail"])).stdout, "Added sender inbox (email).\nAddress: inbox.synthetic@mail.example.com\n");
+  assert.deepEqual(requests.at(-1).body, { key: "inbox", kind: "email", apiVersion: 1 });
+  // The web address was printed by add alone; the list has the mail address.
+  assert.equal((await run(["senders"])).stdout, "deploys  http  2026-12-01T11:00:00.000Z\ninbox  email  inbox.synthetic@mail.example.com  2026-12-01T11:00:00.000Z\n");
+
+  assert.equal((await run(["log"])).stdout, [
+    "#1  2026-12-01T10:30:01.000Z  inbox.received",
+    "subject: Palette question",
+    "Can the accent be warmer?",
+    "Thanks.",
+    "",
+    "#2  2026-12-01T10:30:02.000Z  deploys.finished  (truncated)",
+    "{",
+    '  "status": "ok",',
+    '  "url": "https://example.com/builds/7"',
+    "}",
+    "",
+  ].join("\n"));
+  assert.match((await run(["log", "--limit", "1"])).stdout, /^Thanks\.\n\nThere are more events\. Continue with timds stream log --after 1\.\n$/m);
+  assert.deepEqual(JSON.parse((await run(["log", "--after", "1", "--json"])).stdout), { apiVersion: 1, sourceId, events: [streamed[1]], latestSeq: 2, hasMore: false });
+  assert.deepEqual(requests.filter(item => item.path === `${base}/stream`).map(item => [item.query.get("after"), item.query.get("limit")]), [["0", null], ["0", "1"], ["1", null]]);
+
+  assert.equal((await run(["remove", "deploys"])).stdout, "Removed sender deploys. Its address is closed, and the events it delivered stay on the stream.\n");
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).path, requests.at(-1).body], ["POST", `${base}/stream/senders/deploys/deletion`, { apiVersion: 1 }]);
+  assert.match((await run(["remove", "deploys"], { code: 1 })).stderr, /TimDS host returned 404: Sender not found/);
+
+  const off = await fixture(t, { command: "stream", refusal: "System agents are not enabled on this host" });
+  assert.equal((await off.run(["senders"], { code: 1 })).stderr, "TimDS: The system agent is not enabled on this host.\n");
+  assert.equal(off.requests.length, 1);
+  const old = await fixture(t, { command: "stream", refusal: "Route not found" });
+  assert.equal((await old.run(["log"], { code: 1 })).stderr, "TimDS: This host does not offer the system event stream; it may need an update.\n");
   assert.equal(old.requests.length, 1);
 });

@@ -73,6 +73,7 @@ import { findHostedRoot, normalizeProvider, runHostedCommand, sessionReference, 
 import { previewAddress, previewLines, recordLocalPreview, workspacePreview } from "./preview-links.mjs";
 import { describeSessionDiagnostics, describeSite, SITE_USAGE, siteCommit, siteTimeoutMs, terminalText } from "./hosted-site.mjs";
 import { AGENT_USAGE, runSystemAgentCli } from "./hosted-agent.mjs";
+import { STREAM_USAGE, runSystemStreamCli } from "./hosted-stream.mjs";
 import { buildBundle, describeBundle, normalizeBundleConfig } from "./bundle.mjs";
 import { DESIGNS_SOURCE_DIRECTORY, buildDesigns, checkDesigns, declaredClasses, readDesignCatalog, renderDesigns } from "./designs.mjs";
 import { CHANGELOG_FILE, CHANGELOG_OUTPUT_DIRECTORY, buildChangelog, readUnreleasedNotes, renderChangelog, versionDate } from "./changelog.mjs";
@@ -2241,6 +2242,7 @@ ${SITE_USAGE}
   timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
   timds rollback VERSION [--system-id ID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
 ${AGENT_USAGE}
+${STREAM_USAGE}
   timds extract --publish [--root PATH] [--skip-build] [--portal-url URL] [--source-commit SHA]
   timds assets add FILE --publish [--root PATH] [--key LOGICAL_KEY] [--title TEXT] [--tags a,b] [--content-type TYPE] [--ffprobe-path PATH] [--portal-url URL] [--source-id UUID]
   timds assets publish [--root PATH] [--portal-url URL] [--source-id UUID]
@@ -2270,6 +2272,10 @@ ${AGENT_USAGE}
   reads and writes one agent's private log, chosen with --agent KEY (default
   main): status, log, notes, answers, charter, pause, resume and redaction.
   The host allows it to its administrators today. agent --help describes
+  each command.
+  stream manages the senders of a hosted design system's private event
+  stream (mail and web posts from other tools) and reads it: senders, add,
+  remove and log. The same administrators use it. stream --help describes
   each command.
 
   skills install is for a folder outside Design System, consumer and session
@@ -2467,6 +2473,10 @@ export async function runCli(argv) {
   if (command === "agent") {
     // The system agent group owns its flags (see hosted-agent.mjs).
     return runSystemAgentCli(rest, { output });
+  }
+  if (command === "stream") {
+    // The system event stream group owns its flags (see hosted-stream.mjs).
+    return runSystemStreamCli(rest, { output });
   }
   if (command === "consumer") {
     // Consumer subcommands own their flags (see consumer.mjs).
