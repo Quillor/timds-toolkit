@@ -425,8 +425,8 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
 const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact"];
 
 /** The system agent routes. A system has several agents, each found by its
- * key. The log is read whole, following hasMore with an advancing cursor; when
- * the host has the feature off every route is a 404. */
+ * key. The log is read whole, following hasMore with an advancing cursor; the
+ * host's own sentence says what a 404 means. */
 async function systemAgentRequest(command, host, system, { key = "main", name, after = 0, limit, event, seq } = {}) {
   try {
     if (command === "agent-list") return await host.agents(system);
@@ -448,19 +448,15 @@ async function systemAgentRequest(command, host, system, { key = "main", name, a
     }
   } catch (error) {
     if (error.status !== 404) throw error;
+    // Any other 404 (an unknown system, ask or entry) is shown as the host gave it.
     const missing = error.details?.error;
-    if (missing === "Agent not found") {
-      const unknown = new Error(`This design system has no agent "${key}"; run timds agent list to see its agents.`);
-      unknown.status = 404;
-      throw unknown;
-    }
-    // A missing system is a 404 too; the feature is off only when the system
-    // answers. Appends and redactions also 404 for an unknown ask or entry.
-    const probe = !["agent-append", "agent-redact"].includes(command) || missing === "Route not found";
-    if (!probe || !await host.source(system).then(() => true, () => false)) throw error;
-    const disabled = new Error("The system agent is not enabled on this host.");
-    disabled.status = 404;
-    throw disabled;
+    const message = missing === "Agent not found" ? `This design system has no agent "${key}"; run timds agent list to see its agents.`
+      : missing === "System agents are not enabled on this host" ? "The system agent is not enabled on this host."
+      : missing === "Route not found" ? "This host does not offer system agents; it may need an update." : null;
+    if (!message) throw error;
+    const mapped = new Error(message);
+    mapped.status = 404;
+    throw mapped;
   }
 }
 

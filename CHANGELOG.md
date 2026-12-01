@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `timds agent list|create|delete` manages a hosted design system's agents
-  (several per system), and `timds agent status|log|note|answer|charter|tools|pause|resume|redact`
+  (several per system), and `timds agent status|log|note|answer|charter|pause|resume|redact`
   reads and writes one agent's private log, chosen with `--agent KEY`
   (default `main`), for host administrators on a host with the system agent
   enabled.

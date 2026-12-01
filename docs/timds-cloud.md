@@ -181,35 +181,34 @@ timds agent log --system-id example/core
 timds agent note 'Review the button tokens this week' --system-id example/core
 timds agent answer 12 --file answer.md --system-id example/core
 timds agent charter --file charter.md --system-id example/core
-timds agent tools --file tools.json --system-id example/core
 timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
 timds agent resume --system-id example/core
 timds agent redact 9 --yes --system-id example/core
 ```
 
 The `agent` commands act on one hosted design system's agents and resolve the
-host and system the way `active-work` does. A system can have up to five
+host and system the way `active-work` does. A system can have several
 agents, each with its own private log. `list` prints each agent's key, name
-and creation time. `create KEY --name NAME` checks the key (a lowercase letter
-followed by up to 31 lowercase letters, digits or hyphens) and the name (1 to
-80 characters) before sending; a new agent starts paused, and the host's
-refusals (key in use, key used before, five agents already) are shown as it
-gives them. `delete KEY` erases that agent's log and its key cannot be used
+and creation time. `create KEY --name NAME` adds one, and a new agent starts
+paused. The host checks the key, the name and every text an owner writes, and
+its refusals (a malformed key, a key in use or used before, too many agents,
+a text that is too long) are shown as it gives them. `delete KEY` erases that
+agent's log and its key cannot be used
 again; it asks for confirmation on a terminal and otherwise needs `--yes`.
 Every other command acts on the agent `--agent KEY` names, `main` by default,
 and an unknown key is reported with a pointer to `timds agent list`. `status`
 shows the agent's name and key, whether it is paused and by whom, its next wake, a running or held wake, and the
 open asks with their sequence numbers; `log` prints the whole timeline oldest
-first, one event per block. `note`, `answer`, `charter`, `tools`, `pause` and
+first, one event per block. `note`, `answer`, `charter`, `pause` and
 `resume` append an owner entry with a fresh `eventId`; text comes from the
-argument, `--file` or `--stdin`, and is refused before sending when it is over
-the host's limit (16 KiB for notes and answers, 32 KiB for the charter and the
-toolbox, which must be a JSON object, and 1 KiB for a pause reason). `charter`
-and `tools` without a file print the current text. `redact` blanks one entry's
-body after confirmation, or with `--yes`. `--json` prints the host's answer;
+argument, `--file` or `--stdin`. `charter` without a file prints the current
+text. `redact` blanks one entry's body after confirmation, or with `--yes`.
+`--json` prints the host's answer;
 for `log` it is one answer holding every page's events. A host with the
-feature off answers "The system agent is not enabled on this host."; a
-signed-in principal who is not an administrator gets the host's refusal.
+feature off answers "The system agent is not enabled on this host.", and one
+without the agent routes "This host does not offer system agents; it may need
+an update."; a signed-in principal who is not an administrator gets the
+host's refusal.
 
 Publication waits for the host's final result, including automatic retries
 while session cleanup is `closing`. A cleanup error records the latest attempt
@@ -700,7 +699,7 @@ and `X-TimDS-API-Version: 1`:
 | POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?}` |
 | GET/POST | `/api/timds/design-systems/:id/agents` | List the system's agents, or create `{key,name}` |
 | POST | `/api/timds/design-systems/:id/agents/:key/deletion` | `{apiVersion:1}`; delete the agent and erase its log |
-| GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, toolbox, open asks, next wake |
+| GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, open asks, next wake |
 | GET | `/api/timds/design-systems/:id/agents/:key/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
 | POST | `/api/timds/design-systems/:id/agents/:key/events` | `{eventId,kind,body?,refs?}` for an owner kind |
 | POST | `/api/timds/design-systems/:id/agents/:key/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |

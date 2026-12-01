@@ -28,13 +28,15 @@ const timeline = [
 const main = { id: randomUUID(), key: "main", name: "Main", createdAt: "2026-12-01T08:00:00.000Z", createdBy: randomUUID() };
 const status = {
   sourceId, agent: { id: main.id, key: "main", name: "Main" }, paused: false, pausedBy: null, pausedReason: null,
-  charter: { seq: 5, at: "2026-12-01T09:00:00.000Z", text: "Keep the system small." }, tools: null,
+  charter: { seq: 5, at: "2026-12-01T09:00:00.000Z", text: "Keep the system small." },
   openAsks: [{ seq: 3, at: timeline[2].at, body: timeline[2].body }], unheardNotes: [2],
   nextWake: { at: "2026-12-02T09:00:00.000Z", requestedAt: "2026-12-02T09:00:00.000Z", reason: "Weekly token review" },
   wake: null, held: false, cursor: 1, latestSeq: 4,
 };
 
-async function fixture(t, { enabled = true } = {}) {
+// `refusal` is the sentence a host gives on every agent route: its own when the
+// feature is off, the router's when it is too old to have the routes.
+async function fixture(t, { refusal } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "timds-agent-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
@@ -49,8 +51,7 @@ async function fixture(t, { enabled = true } = {}) {
       authorization: request.headers.authorization, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined };
     requests.push(entry);
     const send = (code, payload) => { response.writeHead(code, { "Content-Type": "application/json" }); response.end(JSON.stringify(payload)); };
-    if (request.method === "GET" && entry.path === base) return send(200, { apiVersion: 1, source: { id: sourceId, systemId } });
-    if (!enabled || !entry.path.startsWith(`${base}/agents`)) return send(404, { error: "Route not found" });
+    if (refusal || !entry.path.startsWith(`${base}/agents`)) return send(404, { error: refusal ?? "Route not found" });
     if (entry.path === `${base}/agents`) {
       if (request.method === "GET") return send(200, { apiVersion: 1, sourceId, agents });
       if (used.has(entry.body.key)) return send(409, { error: "An agent with this key already exists" });
@@ -135,9 +136,6 @@ test("the agent CLI reads and writes a system agent log over HTTP", async t => {
   await run(["charter", "--file", charter]);
   assert.deepEqual([requests.at(-1).body.kind, requests.at(-1).body.body], ["charter", "Look after the tokens.\nAsk before renaming.\n"]);
   assert.equal((await run(["charter"])).stdout, "Keep the system small.\n");
-  assert.equal((await run(["tools"])).stdout, "No toolbox is set.\n");
-  status.tools = { seq: 6, at: "2026-12-01T09:30:00.000Z", text: null };
-  assert.equal((await run(["tools"])).stdout, "The toolbox was redacted.\n");
 
   await run(["pause", "--reason", "Holiday freeze", "--agent", "main"]);
   assert.deepEqual([requests.at(-1).body.kind, requests.at(-1).body.body], ["paused", "Holiday freeze"]);
@@ -145,10 +143,9 @@ test("the agent CLI reads and writes a system agent log over HTTP", async t => {
   assert.equal(resumed.event.kind, "resumed");
   assert.equal("body" in requests.at(-1).body, false);
 
-  const posts = requests.filter(item => item.method === "POST").length;
-  assert.match((await run(["note", "x".repeat(16 * 1024 + 1)], { code: 1 })).stderr, /The note is 16385 bytes; the host accepts at most 16 KiB\./);
-  assert.match((await run(["tools", "--stdin"], { input: "[]", code: 1 })).stderr, /The toolbox must be a JSON object\./);
-  assert.equal(requests.filter(item => item.method === "POST").length, posts);
+  const sent = requests.length;
+  assert.match((await run(["note", "--stdin"], { code: 1 })).stderr, /The note is empty\./);
+  assert.equal(requests.length, sent);
 });
 
 test("the agent CLI lists, creates and deletes a system's agents", async t => {
@@ -161,17 +158,21 @@ test("the agent CLI lists, creates and deletes a system's agents", async t => {
   assert.match((await run(["create", "tokens", "--name", "Again"], { code: 1 })).stderr, /TimDS host returned 409: An agent with this key already exists/);
 
   const sent = requests.length;
-  assert.match((await run(["create", "Tokens_2", "--name", "Bad"], { code: 1 })).stderr, /An agent key is a lowercase letter/);
-  assert.match((await run(["create", "brand", "--name", "  "], { code: 1 })).stderr, /An agent name is 1 to 80 characters\./);
   assert.match((await run(["delete", "tokens"], { code: 1 })).stderr, /erases its whole log, and the key tokens cannot be used again\. Pass --yes/);
   assert.equal(requests.length, sent);
 
   assert.match((await run(["delete", "tokens", "--yes"])).stdout, /^Deleted agent tokens; its log was erased\.$/m);
   assert.equal(requests.at(-1).path, `${base}/agents/tokens/deletion`);
   assert.equal((await run(["status", "--agent", "tokens"], { code: 1 })).stderr, 'TimDS: This design system has no agent "tokens"; run timds agent list to see its agents.\n');
+  assert.equal(requests.length, sent + 2);
 });
 
-test("the agent CLI says when the host has the system agent off", async t => {
-  const { run } = await fixture(t, { enabled: false });
-  assert.equal((await run(["status"], { code: 1 })).stderr, "TimDS: The system agent is not enabled on this host.\n");
+test("the agent CLI says when the host has system agents off or lacks them, in one request", async t => {
+  const off = await fixture(t, { refusal: "System agents are not enabled on this host" });
+  assert.equal((await off.run(["status"], { code: 1 })).stderr, "TimDS: The system agent is not enabled on this host.\n");
+  assert.equal(off.requests.length, 1);
+
+  const old = await fixture(t, { refusal: "Route not found" });
+  assert.equal((await old.run(["note", "Hello"], { code: 1 })).stderr, "TimDS: This host does not offer system agents; it may need an update.\n");
+  assert.equal(old.requests.length, 1);
 });

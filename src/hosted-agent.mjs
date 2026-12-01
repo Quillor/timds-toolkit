@@ -15,61 +15,37 @@ export const AGENT_USAGE = `  timds agent list ${common}
   timds agent note TEXT|--file PATH|--stdin ${one}
   timds agent answer ASK_SEQ TEXT|--file PATH|--stdin ${one}
   timds agent charter [--file PATH|--stdin] ${one}
-  timds agent tools [--file PATH|--stdin] ${one}
   timds agent pause [--reason TEXT] ${one}
   timds agent resume ${one}
   timds agent redact SEQ [--yes] ${one}`;
 const help = `Usage:
 ${AGENT_USAGE}
 
-  A hosted design system can have several agents (at most 5), each with its
-  own private log. Owners (host administrators today) create and delete them,
-  leave them notes, answer their asks, set their charter and toolbox, and
-  pause or resume them. --agent selects one by key (default main); a KEY is a
-  lowercase letter followed by up to 31 lowercase letters, digits or hyphens,
-  and a deleted agent's key cannot be reused. A new agent starts paused.
-  charter and tools without --file or --stdin print the current text. --json
-  prints the host's answer as-is.
+  A hosted design system can have several agents, each with its own private
+  log. Owners (host administrators today) create and delete them, leave them
+  notes, answer their asks, set their charter, and pause or resume them.
+  --agent selects one by key (default main). A new agent starts paused, and a
+  deleted agent's key cannot be reused. charter without --file or --stdin
+  prints the current text. The host checks keys, names and text sizes and
+  answers with its own message. --json prints the host's answer as-is.
 `;
-const KiB = 1024;
-// The contract's body limits, in UTF-8 bytes, for each kind an owner writes.
-const limits = { note: [1, 16 * KiB], answer: [1, 16 * KiB], charter: [0, 32 * KiB], tools: [2, 32 * KiB], paused: [0, KiB] };
-const sequence = /^[1-9]\d{0,15}$/;
-const agentKey = /^[a-z][a-z0-9-]{0,31}$/;
+// Digits Number() carries exactly; the host decides which numbers it accepts.
+const integer = /^\d{1,15}$/;
 
-async function readBodyFile(file, max) {
+async function readBodyFile(file) {
   const handle = await fs.open(path.resolve(file), "r").catch(error => { if (error.code === "ENOENT") throw new Error(`--file names a missing file: ${file}`); throw error; });
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`--file must be a regular file: ${file}`);
-    if (info.size > max) throw new Error(`--file is larger than the ${max / KiB} KiB the host accepts for this entry: ${file}`);
     return await handle.readFile("utf8");
   } finally { await handle.close(); }
 }
 
-async function readBodyStdin(max) {
+async function readBodyStdin() {
   if (process.stdin.isTTY) throw new Error("Pipe the text into --stdin.");
   const chunks = [];
-  let size = 0;
-  for await (const chunk of process.stdin) {
-    size += chunk.length;
-    if (size > max) throw new Error(`The text on stdin is larger than the ${max / KiB} KiB the host accepts for this entry.`);
-    chunks.push(chunk);
-  }
+  for await (const chunk of process.stdin) chunks.push(chunk);
   return Buffer.concat(chunks).toString("utf8");
-}
-
-function checkBody(kind, body) {
-  const [min, max] = limits[kind];
-  const size = Buffer.byteLength(body, "utf8");
-  if (size < min) throw new Error(kind === "tools" ? "The toolbox must be a JSON object." : `The ${kind} is empty.`);
-  if (size > max) throw new Error(`The ${kind === "paused" ? "reason" : kind} is ${size} bytes; the host accepts at most ${max / KiB} KiB.`);
-  if (kind === "tools") {
-    let value;
-    try { value = JSON.parse(body); } catch (error) { throw new Error(`The toolbox is not valid JSON: ${error.message}`); }
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The toolbox must be a JSON object.");
-  }
-  return body;
 }
 
 async function confirm(question, refusal) {
@@ -102,7 +78,7 @@ function describeStatus(status) {
   if (status.held) lines.push("Held: yes, repeated wake failures stopped retries until an owner writes again");
   const asks = Array.isArray(status.openAsks) ? status.openAsks : [];
   lines.push(`Open asks: ${asks.length}`, `Unheard notes: ${Array.isArray(status.unheardNotes) ? status.unheardNotes.length : 0}`);
-  lines.push(`Charter: ${status.charter ? `#${status.charter.seq} ${when(status.charter.at)}` : "not set"}`, `Tools: ${status.tools ? `#${status.tools.seq} ${when(status.tools.at)}` : "not set"}`);
+  lines.push(`Charter: ${status.charter ? `#${status.charter.seq} ${when(status.charter.at)}` : "not set"}`);
   for (const ask of asks) lines.push("", `Ask #${ask.seq}  ${when(ask.at)}`, terminalText(ask.body ?? ""));
   return lines;
 }
@@ -115,29 +91,28 @@ export async function runSystemAgentCli(args, { output }) {
   } });
   const [action, ...rest] = positionals;
   if (values.help || !action || action === "help") return output(help);
-  const actions = ["list", "create", "delete", "status", "log", "note", "answer", "charter", "tools", "pause", "resume", "redact"];
-  const bodied = ["note", "answer", "charter", "tools"].includes(action);
+  const actions = ["list", "create", "delete", "status", "log", "note", "answer", "charter", "pause", "resume", "redact"];
+  const bodied = ["note", "answer", "charter"].includes(action);
   const fromFile = values.file !== undefined;
   const text = action === "answer" ? rest.slice(1) : action === "note" ? rest : [];
   const registry = ["list", "create", "delete"].includes(action);
-  const positionalCount = { list: 0, create: 1, delete: 1, status: 0, log: 0, note: rest.length, answer: rest.length, charter: 0, tools: 0, pause: 0, resume: 0, redact: 1 }[action];
+  const positionalCount = { list: 0, create: 1, delete: 1, status: 0, log: 0, note: rest.length, answer: rest.length, charter: 0, pause: 0, resume: 0, redact: 1 }[action];
+  // A key fills one URL path segment, so it is never empty or a dot segment;
+  // its shape is the host's to check.
+  const key = registry ? rest[0] : values.agent ?? "main";
   if (!actions.includes(action) || rest.length !== positionalCount
-    || (action === "answer" && !sequence.test(rest[0] ?? ""))
-    || (action === "redact" && !sequence.test(rest[0] ?? ""))
+    || (action !== "list" && ["", ".", ".."].includes(key))
+    || (action === "answer" && !integer.test(rest[0] ?? ""))
+    || (action === "redact" && !integer.test(rest[0] ?? ""))
     || (!bodied && (fromFile || values.stdin)) || (fromFile && values.stdin)
     || (["note", "answer"].includes(action) && Number(text.length > 0) + Number(fromFile) + Number(Boolean(values.stdin)) !== 1)
     || (action !== "log" && (values.after !== undefined || values.limit !== undefined))
-    || (values.after !== undefined && !/^\d{1,16}$/.test(values.after))
-    || (values.limit !== undefined && !(/^\d{1,3}$/.test(values.limit) && Number(values.limit) >= 1 && Number(values.limit) <= 500))
+    || (values.after !== undefined && !integer.test(values.after))
+    || (values.limit !== undefined && !integer.test(values.limit))
     || (registry && values.agent !== undefined)
     || ((action === "create") !== (values.name !== undefined))
     || (action !== "pause" && values.reason !== undefined) || (!["redact", "delete"].includes(action) && values.yes)) throw new Error(help);
-  const key = registry ? rest[0] : values.agent ?? "main";
-  if (action !== "list" && !agentKey.test(key)) {
-    throw new Error("An agent key is a lowercase letter followed by up to 31 lowercase letters, digits or hyphens.");
-  }
   const name = values.name?.trim();
-  if (action === "create" && !(name.length >= 1 && name.length <= 80)) throw new Error("An agent name is 1 to 80 characters.");
 
   const run = (command, agent) => runHostedCommand(command, {
     root: values.root, systemId: values["system-id"], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"], agent: { key, ...agent },
@@ -166,13 +141,13 @@ export async function runSystemAgentCli(args, { output }) {
     return result;
   }
 
-  if (action === "status" || (["charter", "tools"].includes(action) && !fromFile && !values.stdin)) {
+  if (action === "status" || (action === "charter" && !fromFile && !values.stdin)) {
     const status = await run("agent-status");
     if (values.json) return print(status);
     if (action === "status") for (const line of describeStatus(status)) output(line);
-    else if (!status[action]) output(action === "charter" ? "No charter is set." : "No toolbox is set.");
-    else if (typeof status[action].text !== "string") output(action === "charter" ? "The charter was redacted." : "The toolbox was redacted.");
-    else output(terminalText(status[action].text));
+    else if (!status.charter) output("No charter is set.");
+    else if (typeof status.charter.text !== "string") output("The charter was redacted.");
+    else output(terminalText(status.charter.text));
     return status;
   }
   if (action === "log") {
@@ -191,15 +166,12 @@ export async function runSystemAgentCli(args, { output }) {
     return result;
   }
   const kind = action === "pause" ? "paused" : action === "resume" ? "resumed" : action;
-  let body;
-  if (bodied) {
-    const max = limits[kind][1];
-    body = checkBody(kind, fromFile ? await readBodyFile(values.file, max) : values.stdin ? await readBodyStdin(max) : text.join(" "));
-  } else if (values.reason !== undefined) body = checkBody(kind, values.reason);
+  const body = fromFile ? await readBodyFile(values.file) : values.stdin ? await readBodyStdin() : bodied ? text.join(" ") : values.reason;
+  if (["note", "answer"].includes(kind) && !body) throw new Error(`The ${kind} is empty.`);
   const event = { eventId: randomUUID(), kind, ...(body === undefined ? {} : { body }), ...(action === "answer" ? { refs: { askSeq: Number(rest[0]) } } : {}) };
   const result = await run("agent-append", { event });
   if (values.json) return print(result);
-  const posted = { note: "Note", answer: "Answer", charter: "Charter", tools: "Toolbox", paused: "Pause", resumed: "Resume" }[kind];
+  const posted = { note: "Note", answer: "Answer", charter: "Charter", paused: "Pause", resumed: "Resume" }[kind];
   output(`${posted} recorded as agent event #${result.event?.seq ?? "?"}.`);
   return result;
 }
