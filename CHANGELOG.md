@@ -7,6 +7,9 @@
   reads and writes one agent's private log, chosen with `--agent KEY`
   (default `main`), for host administrators on a host with the system agent
   enabled.
+- `timds agent key list|set|remove` manages the named secret keys a hosted
+  system's agents' tools use, for its organization or, with `--system-only`,
+  the system alone; a value is read from `--file` or `--stdin` and never printed.
 - Consumer setup now selects its host with `consumer init --portal-url HOST` or
   `TIMDS_PORTAL_URL` on first installation. The managed `.mcp.json` HTTP
   connector uses `/api/timds/mcp`. Run init with the explicit host to migrate

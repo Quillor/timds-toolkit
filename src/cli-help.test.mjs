@@ -18,6 +18,7 @@ test("CLI help works outside a workspace without creating the requested root", a
     [["run", "--help"], /Usage: timds-cli run/],
     [["run", "-h"], /Usage: timds-cli run/],
     [["agent", "--help"], /timds agent status/],
+    [["agent", "key", "--help"], /timds agent key set NAME \[--system-only\] --file PATH\|--stdin/],
     [["consumer", "init", "-h", "--root", missingRoot], /timds consumer init/],
     [["consumer", "scaffold", "emdash", "--workspace", "--help", "--root", missingRoot], /timds consumer scaffold emdash/],
     [["video", "components", "migrate", "-h", "--root", missingRoot], /TimDS video workflow/],

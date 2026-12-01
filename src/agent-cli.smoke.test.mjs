@@ -34,13 +34,14 @@ const status = {
   wake: null, held: false, cursor: 1, latestSeq: 4,
 };
 
-async function fixture(t, { enabled = true } = {}) {
+async function fixture(t, { enabled = true, keyRoutes = true } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "timds-agent-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
   let seq = timeline.length;
   const agents = [main];
   const used = new Set(["main"]);
+  const keys = [{ name: "search-api", scope: "organization", updatedAt: "2026-12-01T07:00:00.000Z" }];
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -50,6 +51,23 @@ async function fixture(t, { enabled = true } = {}) {
     requests.push(entry);
     const send = (code, payload) => { response.writeHead(code, { "Content-Type": "application/json" }); response.end(JSON.stringify(payload)); };
     if (request.method === "GET" && entry.path === base) return send(200, { apiVersion: 1, source: { id: sourceId, systemId } });
+    if (enabled && keyRoutes && entry.path.startsWith(`${base}/agent-keys`)) {
+      if (request.method === "GET" && entry.path === `${base}/agent-keys`) return send(200, { apiVersion: 1, sourceId, keys });
+      const [, name, deletion] = entry.path.slice(base.length).match(/^\/agent-keys\/([a-z][a-z0-9-]*)(\/deletion)?$/) || [];
+      if (request.method === "PUT" && name && !deletion) {
+        const key = { name, scope: entry.body.scope, updatedAt: "2026-12-01T11:30:00.000Z" };
+        const index = keys.findIndex(item => item.name === name && item.scope === key.scope);
+        keys.splice(index < 0 ? keys.length : index, 1, key);
+        return send(200, { apiVersion: 1, sourceId, key });
+      }
+      if (request.method === "POST" && deletion) {
+        const index = keys.findIndex(item => item.name === name && item.scope === entry.body.scope);
+        if (index < 0) return send(404, { error: "Agent key not found" });
+        keys.splice(index, 1);
+        return send(200, { apiVersion: 1, sourceId, deleted: true });
+      }
+      return send(404, { error: "Route not found" });
+    }
     if (!enabled || !entry.path.startsWith(`${base}/agents`)) return send(404, { error: "Route not found" });
     if (entry.path === `${base}/agents`) {
       if (request.method === "GET") return send(200, { apiVersion: 1, sourceId, agents });
@@ -174,4 +192,64 @@ test("the agent CLI lists, creates and deletes a system's agents", async t => {
 test("the agent CLI says when the host has the system agent off", async t => {
   const { run } = await fixture(t, { enabled: false });
   assert.equal((await run(["status"], { code: 1 })).stderr, "TimDS: The system agent is not enabled on this host.\n");
+});
+
+test("the agent CLI lists, sets and removes agent keys without showing a value", async t => {
+  const { directory, requests, run } = await fixture(t);
+  const secret = "synthetic-key-value-7f3a";
+  const outputs = [];
+  const runKey = async (args, options) => { const result = await run(["key", ...args], options); outputs.push(result.stdout, result.stderr); return result; };
+
+  assert.equal((await runKey(["list"])).stdout, "search-api  organization  2026-12-01T07:00:00.000Z\n");
+  assert.deepEqual(JSON.parse((await runKey(["list", "--json"])).stdout).keys.map(key => key.name), ["search-api"]);
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).path], ["GET", `${base}/agent-keys`]);
+
+  const file = path.join(directory, "key.txt");
+  await writeFile(file, `${secret}\n`);
+  assert.match((await runKey(["set", "search-api", "--file", file])).stdout, /^Saved the organization key search-api; every system in the organization can use it\.$/m);
+  const set = requests.at(-1);
+  assert.deepEqual([set.method, set.path, set.version, set.authorization], ["PUT", `${base}/agent-keys/search-api`, "1", "Bearer synthetic-cli-token"]);
+  assert.deepEqual(set.body, { scope: "organization", value: secret, apiVersion: 1 });
+  await runKey(["set", "image-api", "--stdin", "--system-only"], { input: `${secret}\r\n` });
+  assert.deepEqual([requests.at(-1).path, requests.at(-1).body], [`${base}/agent-keys/image-api`, { scope: "system", value: secret, apiVersion: 1 }]);
+
+  assert.equal((await runKey(["list"])).stdout, "search-api  organization  2026-12-01T11:30:00.000Z\nimage-api  system  2026-12-01T11:30:00.000Z\n");
+  await runKey(["set", "search-api", "--system-only", "--file", file]);
+  assert.equal((await runKey(["list"])).stdout, [
+    "search-api  organization  2026-12-01T11:30:00.000Z  (overridden for this system)",
+    "image-api  system  2026-12-01T11:30:00.000Z",
+    "search-api  system  2026-12-01T11:30:00.000Z",
+    "",
+  ].join("\n"));
+  const listed = JSON.parse((await runKey(["list", "--json"])).stdout);
+  assert.deepEqual(listed.keys.map(key => [key.name, key.scope]), [["search-api", "organization"], ["image-api", "system"], ["search-api", "system"]]);
+  assert.equal(JSON.stringify(listed).includes("overridden"), false);
+
+  const sent = requests.length;
+  assert.match((await runKey(["set", "Search_API", "--file", file], { code: 1 })).stderr, /A key name is a lowercase letter followed by up to 63/);
+  assert.match((await runKey(["set", "search-api"], { code: 1 })).stderr, /timds agent key set NAME/);
+  assert.match((await runKey(["set", "search-api", secret], { code: 1 })).stderr, /timds agent key set NAME/);
+  assert.match((await runKey(["set", "search-api", "--stdin"], { input: "\n", code: 1 })).stderr, /The key value is empty\./);
+  assert.match((await runKey(["set", "search-api", "--stdin"], { input: "x".repeat(4097), code: 1 })).stderr, /The key value is 4097 characters; the host accepts at most 4096\./);
+  const allowed = /A key value may hold only visible ASCII characters and inner spaces, with no leading or trailing space\./;
+  assert.match((await runKey(["set", "search-api", "--stdin"], { input: `${secret}\n\n`, code: 1 })).stderr, allowed);
+  assert.match((await runKey(["set", "search-api", "--stdin"], { input: `${secret}\u00e9`, code: 1 })).stderr, allowed);
+  assert.match((await runKey(["set", "search-api", "--stdin"], { input: ` ${secret}`, code: 1 })).stderr, allowed);
+  assert.match((await runKey(["remove", "image-api", "--system-only"], { code: 1 })).stderr, /Removing this system's key image-api cannot be undone.*Pass --yes/);
+  assert.equal(requests.length, sent);
+
+  assert.match((await runKey(["remove", "image-api", "--system-only", "--yes"])).stdout, /^Removed this system's key image-api\.$/m);
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).path, requests.at(-1).body], ["POST", `${base}/agent-keys/image-api/deletion`, { scope: "system", apiVersion: 1 }]);
+  assert.match((await runKey(["remove", "image-api", "--yes"], { code: 1 })).stderr, /TimDS host returned 404: Agent key not found/);
+  for (const text of outputs) assert.equal(text.includes(secret), false);
+});
+
+test("the agent key commands say when the host has the system agent off", async t => {
+  const { run } = await fixture(t, { enabled: false });
+  assert.equal((await run(["key", "list"], { code: 1 })).stderr, "TimDS: The system agent is not enabled on this host.\n");
+});
+
+test("the agent key commands say when a host with agents has no key routes yet", async t => {
+  const { run } = await fixture(t, { keyRoutes: false });
+  assert.equal((await run(["key", "list"], { code: 1 })).stderr, "TimDS: This host does not offer agent keys yet; it may need an update.\n");
 });
