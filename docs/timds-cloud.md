@@ -171,7 +171,33 @@ timds join SESSION --root ./member-session
 timds join "https://YOUR-HOST/studio/#source=SOURCE&view=studio&session=SESSION&join=1"
 timds draft list
 timds draft close spring-refresh
+
+# System agent (host administrators today)
+timds agent status --system-id example/core
+timds agent log --system-id example/core
+timds agent note 'Review the button tokens this week' --system-id example/core
+timds agent answer 12 --file answer.md --system-id example/core
+timds agent charter --file charter.md --system-id example/core
+timds agent tools --file tools.json --system-id example/core
+timds agent pause --reason 'Holiday freeze' --system-id example/core
+timds agent resume --system-id example/core
+timds agent redact 9 --yes --system-id example/core
 ```
+
+The `agent` commands act on one hosted design system's private agent log and
+resolve the host and system the way `active-work` does. `status` shows whether
+the agent is paused and by whom, its next wake, a running or held wake, and the
+open asks with their sequence numbers; `log` prints the whole timeline oldest
+first, one event per block. `note`, `answer`, `charter`, `tools`, `pause` and
+`resume` append an owner entry with a fresh `eventId`; text comes from the
+argument, `--file` or `--stdin`, and is refused before sending when it is over
+the host's limit (16 KiB for notes and answers, 32 KiB for the charter and the
+toolbox, which must be a JSON object, and 1 KiB for a pause reason). `charter`
+and `tools` without a file print the current text. `redact` blanks one entry's
+body after confirmation, or with `--yes`. `--json` prints the host's answer;
+for `log` it is one answer holding every page's events. A host with the
+feature off answers "The system agent is not enabled on this host."; a
+signed-in principal who is not an administrator gets the host's refusal.
 
 Publication waits for the host's final result, including automatic retries
 while session cleanup is `closing`. A cleanup error records the latest attempt
@@ -660,6 +686,10 @@ and `X-TimDS-API-Version: 1`:
 | GET | `/api/timds/design-systems/:id/drafts/:name/snapshot` | Authenticated draft source |
 | POST | `/api/timds/design-systems/:id/drafts/:name/close` | Close draft and live resources |
 | POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?}` |
+| GET | `/api/timds/design-systems/:id/agent` | System agent status: paused, charter, toolbox, open asks, next wake |
+| GET | `/api/timds/design-systems/:id/agent/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
+| POST | `/api/timds/design-systems/:id/agent/events` | `{eventId,kind,body?,refs?}` for an owner kind |
+| POST | `/api/timds/design-systems/:id/agent/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |
 | POST | `/api/timds/sessions/:id/close` | `{apiVersion:1}` |
 | POST | `/api/timds/submissions/:id/publish` | `{apiVersion:1, preflight?, dryRun?}` |
 | GET | `/api/timds/publications/:id` | Publication progress and result |

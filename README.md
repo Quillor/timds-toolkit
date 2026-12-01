@@ -1373,6 +1373,12 @@ npx --yes @dtconcepts/timds@latest check
 npx --yes @dtconcepts/timds@latest submit --note "Describe the change" --json
 ```
 
+**System agent.** A hosted design system can have its own agent with a
+private log. `timds agent status|log|note|answer|charter|tools|pause|resume|redact`
+reads that log and writes the owner's entries, the same as Studio's Agent tab.
+The host allows these commands to its administrators today, and answers that
+the system agent is not enabled when its operator has it off.
+
 Hosted session agents follow the per-system hosted skill and use `@latest`.
 If a workspace enforces a binary selection, use that exact verified executable;
 never rewrite the installation record to bypass it. Use `npm install` instead

@@ -163,6 +163,10 @@ export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch
     draftList: (id) => request("GET", `/${encodeURIComponent(id)}/drafts`, undefined, 'design-systems'),
     draftClose: (id, ref) => request("POST", `/${encodeURIComponent(id)}/drafts/${encodeURIComponent(ref)}/close`, {}, 'design-systems'),
     draftSnapshot: (id, ref) => request("GET", `/${encodeURIComponent(id)}/drafts/${encodeURIComponent(ref)}/snapshot`, undefined, 'design-systems'),
+    agentStatus: (id) => request("GET", `/${encodeURIComponent(id)}/agent`, undefined, 'design-systems'),
+    agentEvents: (id, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agent/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
+    appendAgentEvent: (id, input) => request("POST", `/${encodeURIComponent(id)}/agent/events`, input, 'design-systems'),
+    redactAgentEvent: (id, seq) => request("POST", `/${encodeURIComponent(id)}/agent/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
     start: (input) => request("POST", "", input),
     pull: (id) => request("GET", sessionPath(id)),
     submit: (id, input) => request("POST", `${sessionPath(id)}/submit`, input),
@@ -415,8 +419,39 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
   return { ...snapshot, conflicts: [], applied: true };
 }
 
+const SYSTEM_AGENT_COMMANDS = ["agent-status", "agent-events", "agent-append", "agent-redact"];
+
+/** The system agent routes. The log is read whole, following hasMore with an
+ * advancing cursor; when the host has the feature off every route is a 404. */
+async function systemAgentRequest(command, host, system, { after = 0, limit, event, seq } = {}) {
+  try {
+    if (command === "agent-status") return await host.agentStatus(system);
+    if (command === "agent-append") return await host.appendAgentEvent(system, event);
+    if (command === "agent-redact") return await host.redactAgentEvent(system, seq);
+    let page = await host.agentEvents(system, { after, limit });
+    const events = [];
+    while (true) {
+      if (!Array.isArray(page.events)) throw new Error("The host returned no agent event list.");
+      events.push(...page.events);
+      if (!page.hasMore) return { ...page, events };
+      const next = page.events.at(-1)?.seq;
+      if (!Number.isSafeInteger(next) || next <= after) throw new Error("The host returned an agent event cursor that does not advance.");
+      after = next;
+      page = await host.agentEvents(system, { after, limit });
+    }
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    // A missing system is a 404 too; the feature is off only when the system answers.
+    const off = command === "agent-status" ? await host.source(system).then(() => true, () => false) : error.details?.error === "Route not found";
+    if (!off) throw error;
+    const disabled = new Error("The system agent is not enabled on this host.");
+    disabled.status = 404;
+    throw disabled;
+  }
+}
+
 /** The same implementation is called by the CLI and the editing MCP server. */
-export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, kitApprovalId, yes = false, confirm, onSummary, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit } = {}) {
+export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, kitApprovalId, yes = false, confirm, onSummary, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit, agent = {} } = {}) {
   if (command === "join") {
     // A link's origin selects the host only when nothing explicit does.
     const reference = sessionReference(sessionId);
@@ -441,7 +476,7 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   // enclosing hosted workspace) is run from anywhere, the way the hosted
   // skill does before a workspace exists, so it falls back to the saved
   // login the way start, join, whoami and systems do.
-  const systemScoped = ["active-work", "principals", "draft-create", "draft-list", "draft-close", "rollback"].includes(command);
+  const systemScoped = ["active-work", "principals", "draft-create", "draft-list", "draft-close", "rollback", ...SYSTEM_AGENT_COMMANDS].includes(command);
   const siteCommand = command === "site-show" || command === "site-retry";
   const explicitSite = siteCommand && sourceId !== undefined;
   const explicitTarget = explicitSite || command === "publish" && Boolean(submission);
@@ -473,6 +508,10 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   if (command === "whoami") return { ...await host.me(), portal: provider.url };
   // Every design system this principal can see, so an agent can move between them.
   if (command === "systems") return { ...await host.systems(), portal: provider.url };
+  if (SYSTEM_AGENT_COMMANDS.includes(command)) {
+    if (!selectedSystem) throw new Error("Provide --system-id or run inside a hosted design system");
+    return systemAgentRequest(command, host, selectedSystem, agent);
+  }
   if (["active-work", "principals", "draft-create", "draft-list", "draft-close"].includes(command)) {
     if (!selectedSystem) throw new Error("Provide --system-id or run inside a hosted design system");
     if (command === "active-work") return host.activeWork(selectedSystem);
