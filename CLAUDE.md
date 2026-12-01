@@ -80,7 +80,7 @@ the public inventory (`timds --help`) and every usage line there has a
 branch: `version`, `run`, `init`, the hosted session set (`start`, `pull`,
 `update`, `status`, `history`, `sessions close`, `join`, `whoami`,
 `systems`, `principals`, `claim`, `active-work`, `draft create|list|close`,
-`rollback`), `agent status|log|note|answer|charter|tools|pause|resume|redact`
+`rollback`), `agent list|create|delete|status|log|note|answer|charter|tools|pause|resume|redact`
 (the system agent, delegated to `runSystemAgentCli` in `src/hosted-agent.mjs`),
 `upgrade`, `dependencies check`, `login` and `auth
 login|status|logout`, `skills install`, `defaults`, `designs init`, `starter

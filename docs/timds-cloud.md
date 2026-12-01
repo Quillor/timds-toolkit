@@ -172,21 +172,33 @@ timds join "https://YOUR-HOST/studio/#source=SOURCE&view=studio&session=SESSION&
 timds draft list
 timds draft close spring-refresh
 
-# System agent (host administrators today)
+# System agents (host administrators today)
+timds agent list --system-id example/core
+timds agent create tokens --name 'Token keeper' --system-id example/core
+timds agent delete tokens --yes --system-id example/core
 timds agent status --system-id example/core
 timds agent log --system-id example/core
 timds agent note 'Review the button tokens this week' --system-id example/core
 timds agent answer 12 --file answer.md --system-id example/core
 timds agent charter --file charter.md --system-id example/core
 timds agent tools --file tools.json --system-id example/core
-timds agent pause --reason 'Holiday freeze' --system-id example/core
+timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
 timds agent resume --system-id example/core
 timds agent redact 9 --yes --system-id example/core
 ```
 
-The `agent` commands act on one hosted design system's private agent log and
-resolve the host and system the way `active-work` does. `status` shows whether
-the agent is paused and by whom, its next wake, a running or held wake, and the
+The `agent` commands act on one hosted design system's agents and resolve the
+host and system the way `active-work` does. A system can have up to five
+agents, each with its own private log. `list` prints each agent's key, name
+and creation time. `create KEY --name NAME` checks the key (a lowercase letter
+followed by up to 31 lowercase letters, digits or hyphens) and the name (1 to
+80 characters) before sending; a new agent starts paused, and the host's
+refusals (key in use, key used before, five agents already) are shown as it
+gives them. `delete KEY` erases that agent's log and its key cannot be used
+again; it asks for confirmation on a terminal and otherwise needs `--yes`.
+Every other command acts on the agent `--agent KEY` names, `main` by default,
+and an unknown key is reported with a pointer to `timds agent list`. `status`
+shows the agent's name and key, whether it is paused and by whom, its next wake, a running or held wake, and the
 open asks with their sequence numbers; `log` prints the whole timeline oldest
 first, one event per block. `note`, `answer`, `charter`, `tools`, `pause` and
 `resume` append an owner entry with a fresh `eventId`; text comes from the
@@ -686,10 +698,12 @@ and `X-TimDS-API-Version: 1`:
 | GET | `/api/timds/design-systems/:id/drafts/:name/snapshot` | Authenticated draft source |
 | POST | `/api/timds/design-systems/:id/drafts/:name/close` | Close draft and live resources |
 | POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?}` |
-| GET | `/api/timds/design-systems/:id/agent` | System agent status: paused, charter, toolbox, open asks, next wake |
-| GET | `/api/timds/design-systems/:id/agent/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
-| POST | `/api/timds/design-systems/:id/agent/events` | `{eventId,kind,body?,refs?}` for an owner kind |
-| POST | `/api/timds/design-systems/:id/agent/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |
+| GET/POST | `/api/timds/design-systems/:id/agents` | List the system's agents, or create `{key,name}` |
+| POST | `/api/timds/design-systems/:id/agents/:key/deletion` | `{apiVersion:1}`; delete the agent and erase its log |
+| GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, toolbox, open asks, next wake |
+| GET | `/api/timds/design-systems/:id/agents/:key/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
+| POST | `/api/timds/design-systems/:id/agents/:key/events` | `{eventId,kind,body?,refs?}` for an owner kind |
+| POST | `/api/timds/design-systems/:id/agents/:key/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |
 | POST | `/api/timds/sessions/:id/close` | `{apiVersion:1}` |
 | POST | `/api/timds/submissions/:id/publish` | `{apiVersion:1, preflight?, dryRun?}` |
 | GET | `/api/timds/publications/:id` | Publication progress and result |

@@ -6,27 +6,36 @@ import { runHostedCommand } from "./hosted.mjs";
 import { terminalText } from "./hosted-site.mjs";
 
 const common = "[--system-id ID] [--root PATH] [--portal-url URL] [--json]";
-export const AGENT_USAGE = `  timds agent status ${common}
-  timds agent log [--after SEQ] [--limit N] ${common}
-  timds agent note TEXT|--file PATH|--stdin ${common}
-  timds agent answer ASK_SEQ TEXT|--file PATH|--stdin ${common}
-  timds agent charter [--file PATH|--stdin] ${common}
-  timds agent tools [--file PATH|--stdin] ${common}
-  timds agent pause [--reason TEXT] ${common}
-  timds agent resume ${common}
-  timds agent redact SEQ [--yes] ${common}`;
+const one = `[--agent KEY] ${common}`;
+export const AGENT_USAGE = `  timds agent list ${common}
+  timds agent create KEY --name NAME ${common}
+  timds agent delete KEY [--yes] ${common}
+  timds agent status ${one}
+  timds agent log [--after SEQ] [--limit N] ${one}
+  timds agent note TEXT|--file PATH|--stdin ${one}
+  timds agent answer ASK_SEQ TEXT|--file PATH|--stdin ${one}
+  timds agent charter [--file PATH|--stdin] ${one}
+  timds agent tools [--file PATH|--stdin] ${one}
+  timds agent pause [--reason TEXT] ${one}
+  timds agent resume ${one}
+  timds agent redact SEQ [--yes] ${one}`;
 const help = `Usage:
 ${AGENT_USAGE}
 
-  The system agent keeps a private log per hosted design system. Owners (host
-  administrators today) leave it notes, answer its asks, set its charter and
-  toolbox, and pause or resume it. charter and tools without --file or --stdin
-  print the current text. --json prints the host's answer as-is.
+  A hosted design system can have several agents (at most 5), each with its
+  own private log. Owners (host administrators today) create and delete them,
+  leave them notes, answer their asks, set their charter and toolbox, and
+  pause or resume them. --agent selects one by key (default main); a KEY is a
+  lowercase letter followed by up to 31 lowercase letters, digits or hyphens,
+  and a deleted agent's key cannot be reused. A new agent starts paused.
+  charter and tools without --file or --stdin print the current text. --json
+  prints the host's answer as-is.
 `;
 const KiB = 1024;
 // The contract's body limits, in UTF-8 bytes, for each kind an owner writes.
 const limits = { note: [1, 16 * KiB], answer: [1, 16 * KiB], charter: [0, 32 * KiB], tools: [2, 32 * KiB], paused: [0, KiB] };
 const sequence = /^[1-9]\d{0,15}$/;
+const agentKey = /^[a-z][a-z0-9-]{0,31}$/;
 
 async function readBodyFile(file, max) {
   const handle = await fs.open(path.resolve(file), "r").catch(error => { if (error.code === "ENOENT") throw new Error(`--file names a missing file: ${file}`); throw error; });
@@ -63,11 +72,11 @@ function checkBody(kind, body) {
   return body;
 }
 
-async function confirmRedaction(seq) {
-  if (!process.stdin.isTTY) throw new Error("Redaction needs confirmation; pass --yes in noninteractive sessions.");
+async function confirm(question, refusal) {
+  if (!process.stdin.isTTY) throw new Error(refusal);
   const { createInterface } = await import("node:readline/promises");
   const prompt = createInterface({ input: process.stdin, output: process.stderr });
-  try { return /^y(?:es)?$/i.test((await prompt.question(`Blank the body of agent event #${seq}? This cannot be undone. [y/N] `)).trim()); }
+  try { return /^y(?:es)?$/i.test((await prompt.question(`${question} [y/N] `)).trim()); }
   finally { prompt.close(); }
 }
 
@@ -85,8 +94,9 @@ function describeEvent(event) {
 }
 
 function describeStatus(status) {
+  const agent = status.agent ? [`Agent ${terminalText(status.agent.name)} (${terminalText(status.agent.key)})`] : [];
   const pausedBy = { default: "not started yet", owner: "by an owner", agent: "by the agent" }[status.pausedBy] || terminalText(status.pausedBy);
-  const lines = [status.paused ? `Agent: paused ${pausedBy}${status.pausedReason ? `: ${terminalText(status.pausedReason)}` : ""}` : "Agent: running"];
+  const lines = [...agent, status.paused ? `State: paused ${pausedBy}${status.pausedReason ? `: ${terminalText(status.pausedReason)}` : ""}` : "State: running"];
   lines.push(status.nextWake ? `Next wake: ${when(status.nextWake.at)}${status.nextWake.reason ? ` (${terminalText(status.nextWake.reason)})` : ""}` : "Next wake: none set");
   lines.push(status.wake ? `Wake: running since ${when(status.wake.startedAt)} (${terminalText(status.wake.id)})` : "Wake: none running");
   if (status.held) lines.push("Held: yes, repeated wake failures stopped retries until an owner writes again");
@@ -101,15 +111,16 @@ export async function runSystemAgentCli(args, { output }) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     "system-id": { type: "string" }, "portal-url": { type: "string" }, root: { type: "string" }, "credentials-path": { type: "string" },
     json: { type: "boolean" }, file: { type: "string" }, stdin: { type: "boolean" }, after: { type: "string" }, limit: { type: "string" },
-    reason: { type: "string" }, yes: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    reason: { type: "string" }, yes: { type: "boolean" }, agent: { type: "string" }, name: { type: "string" }, help: { type: "boolean", short: "h" },
   } });
   const [action, ...rest] = positionals;
   if (values.help || !action || action === "help") return output(help);
-  const actions = ["status", "log", "note", "answer", "charter", "tools", "pause", "resume", "redact"];
+  const actions = ["list", "create", "delete", "status", "log", "note", "answer", "charter", "tools", "pause", "resume", "redact"];
   const bodied = ["note", "answer", "charter", "tools"].includes(action);
   const fromFile = values.file !== undefined;
   const text = action === "answer" ? rest.slice(1) : action === "note" ? rest : [];
-  const positionalCount = { status: 0, log: 0, note: rest.length, answer: rest.length, charter: 0, tools: 0, pause: 0, resume: 0, redact: 1 }[action];
+  const registry = ["list", "create", "delete"].includes(action);
+  const positionalCount = { list: 0, create: 1, delete: 1, status: 0, log: 0, note: rest.length, answer: rest.length, charter: 0, tools: 0, pause: 0, resume: 0, redact: 1 }[action];
   if (!actions.includes(action) || rest.length !== positionalCount
     || (action === "answer" && !sequence.test(rest[0] ?? ""))
     || (action === "redact" && !sequence.test(rest[0] ?? ""))
@@ -118,12 +129,42 @@ export async function runSystemAgentCli(args, { output }) {
     || (action !== "log" && (values.after !== undefined || values.limit !== undefined))
     || (values.after !== undefined && !/^\d{1,16}$/.test(values.after))
     || (values.limit !== undefined && !(/^\d{1,3}$/.test(values.limit) && Number(values.limit) >= 1 && Number(values.limit) <= 500))
-    || (action !== "pause" && values.reason !== undefined) || (action !== "redact" && values.yes)) throw new Error(help);
+    || (registry && values.agent !== undefined)
+    || ((action === "create") !== (values.name !== undefined))
+    || (action !== "pause" && values.reason !== undefined) || (!["redact", "delete"].includes(action) && values.yes)) throw new Error(help);
+  const key = registry ? rest[0] : values.agent ?? "main";
+  if (action !== "list" && !agentKey.test(key)) {
+    throw new Error("An agent key is a lowercase letter followed by up to 31 lowercase letters, digits or hyphens.");
+  }
+  const name = values.name?.trim();
+  if (action === "create" && !(name.length >= 1 && name.length <= 80)) throw new Error("An agent name is 1 to 80 characters.");
 
   const run = (command, agent) => runHostedCommand(command, {
-    root: values.root, systemId: values["system-id"], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"], agent,
+    root: values.root, systemId: values["system-id"], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"], agent: { key, ...agent },
   });
   const print = result => { output(JSON.stringify(result, null, 2)); return result; };
+
+  if (action === "list") {
+    const result = await run("agent-list");
+    if (values.json) return print(result);
+    for (const agent of result.agents || []) output(`${terminalText(agent.key)}  ${terminalText(agent.name)}  ${when(agent.createdAt)}`);
+    if (!result.agents?.length) output("This design system has no agents. Create one with timds agent create KEY --name NAME.");
+    return result;
+  }
+  if (action === "create") {
+    const result = await run("agent-create", { name });
+    if (values.json) return print(result);
+    output(`Created agent ${terminalText(result.agent?.name ?? name)} (${terminalText(result.agent?.key ?? key)}). It starts paused; run timds agent resume --agent ${key} to start it.`);
+    return result;
+  }
+  if (action === "delete") {
+    const warning = `Deleting agent ${key} erases its whole log, and the key ${key} cannot be used again.`;
+    if (!values.yes && !await confirm(`${warning} Delete it?`, `${warning} Pass --yes to confirm in noninteractive sessions.`)) throw new Error("Deletion cancelled; pass --yes to confirm.");
+    const result = await run("agent-delete");
+    if (values.json) return print(result);
+    output(`Deleted agent ${terminalText(result.agent?.key ?? key)}; its log was erased.`);
+    return result;
+  }
 
   if (action === "status" || (["charter", "tools"].includes(action) && !fromFile && !values.stdin)) {
     const status = await run("agent-status");
@@ -143,7 +184,7 @@ export async function runSystemAgentCli(args, { output }) {
   }
   if (action === "redact") {
     const seq = Number(rest[0]);
-    if (!values.yes && !await confirmRedaction(seq)) throw new Error("Redaction cancelled; pass --yes to confirm.");
+    if (!values.yes && !await confirm(`Blank the body of agent event #${seq}? This cannot be undone.`, "Redaction needs confirmation; pass --yes in noninteractive sessions.")) throw new Error("Redaction cancelled; pass --yes to confirm.");
     const result = await run("agent-redact", { seq });
     if (values.json) return print(result);
     output(`Redacted agent event #${result.event?.seq ?? seq}.`);

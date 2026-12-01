@@ -233,21 +233,28 @@ only when the designer asks.
   the same way would share a folder and the later install would replace
   the earlier.
 
-## The system agent
+## The system agents
 
-__SYSTEM_NAME__ may have its own agent on the host, with a private log. Today
-only a host administrator can read or write it; anyone else gets the host's
-refusal, and a host with the feature off answers "The system agent is not
-enabled on this host." Use these only when that person asks, from any folder:
+__SYSTEM_NAME__ may have agents of its own on the host, each with a private
+log. Today only a host administrator can read or write them; anyone else gets
+the host's refusal, and a host with the feature off answers "The system agent
+is not enabled on this host." Use these only when that person asks, from any
+folder:
 
 ```bash
+timds agent list --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__
 timds agent status --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__
 timds agent log --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__
 timds agent note "<their note>" --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__
 timds agent answer <ask number> "<their answer>" --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__
 ```
 
-`status` says whether the agent is paused or running, when it next wakes and
+`list` shows each agent's key and name. The other commands act on the agent
+`--agent <key>` names, `main` when it is left out. `create <key> --name "<name>"`
+adds one (a new agent starts paused). `delete <key>` erases that agent's whole
+log, and its key can never be used again; without a terminal it refuses
+unless given `--yes`: pass `--yes` only when the person asked for that agent
+to be deleted. `status` says whether the agent is paused or running, when it next wakes and
 which asks are open, each with its number. `charter --file PATH` and
 `tools --file PATH` (a JSON object) replace its charter and toolbox, and print
 the current ones without `--file`; `pause [--reason TEXT]` and `resume` stop

@@ -2266,9 +2266,11 @@ ${AGENT_USAGE}
   extract --publish uploads the derived layer, provenance and referenced assets;
   consumer bundles also get an immutable v/<version>/ prefix.
   consumer update --draft replaces only the ignored bundle, never the pin.
-  agent reads and writes a hosted design system's private agent log (status,
-  log, notes, answers, charter, toolbox, pause, resume, redaction); the host
-  allows it to its administrators today. agent --help describes each command.
+  agent manages a hosted design system's agents (list, create, delete) and
+  reads and writes one agent's private log, chosen with --agent KEY (default
+  main): status, log, notes, answers, charter, toolbox, pause, resume and
+  redaction. The host allows it to its administrators today. agent --help
+  describes each command.
 
   skills install is for a folder outside Design System, consumer and session
   workspaces. It installs the editing procedure and four designer skills, plus

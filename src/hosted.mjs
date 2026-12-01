@@ -163,10 +163,13 @@ export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch
     draftList: (id) => request("GET", `/${encodeURIComponent(id)}/drafts`, undefined, 'design-systems'),
     draftClose: (id, ref) => request("POST", `/${encodeURIComponent(id)}/drafts/${encodeURIComponent(ref)}/close`, {}, 'design-systems'),
     draftSnapshot: (id, ref) => request("GET", `/${encodeURIComponent(id)}/drafts/${encodeURIComponent(ref)}/snapshot`, undefined, 'design-systems'),
-    agentStatus: (id) => request("GET", `/${encodeURIComponent(id)}/agent`, undefined, 'design-systems'),
-    agentEvents: (id, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agent/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
-    appendAgentEvent: (id, input) => request("POST", `/${encodeURIComponent(id)}/agent/events`, input, 'design-systems'),
-    redactAgentEvent: (id, seq) => request("POST", `/${encodeURIComponent(id)}/agent/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
+    agents: (id) => request("GET", `/${encodeURIComponent(id)}/agents`, undefined, 'design-systems'),
+    createAgent: (id, input) => request("POST", `/${encodeURIComponent(id)}/agents`, input, 'design-systems'),
+    deleteAgent: (id, key) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/deletion`, {}, 'design-systems'),
+    agentStatus: (id, key) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}`, undefined, 'design-systems'),
+    agentEvents: (id, key, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
+    appendAgentEvent: (id, key, input) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events`, input, 'design-systems'),
+    redactAgentEvent: (id, key, seq) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
     start: (input) => request("POST", "", input),
     pull: (id) => request("GET", sessionPath(id)),
     submit: (id, input) => request("POST", `${sessionPath(id)}/submit`, input),
@@ -419,16 +422,20 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
   return { ...snapshot, conflicts: [], applied: true };
 }
 
-const SYSTEM_AGENT_COMMANDS = ["agent-status", "agent-events", "agent-append", "agent-redact"];
+const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact"];
 
-/** The system agent routes. The log is read whole, following hasMore with an
- * advancing cursor; when the host has the feature off every route is a 404. */
-async function systemAgentRequest(command, host, system, { after = 0, limit, event, seq } = {}) {
+/** The system agent routes. A system has several agents, each found by its
+ * key. The log is read whole, following hasMore with an advancing cursor; when
+ * the host has the feature off every route is a 404. */
+async function systemAgentRequest(command, host, system, { key = "main", name, after = 0, limit, event, seq } = {}) {
   try {
-    if (command === "agent-status") return await host.agentStatus(system);
-    if (command === "agent-append") return await host.appendAgentEvent(system, event);
-    if (command === "agent-redact") return await host.redactAgentEvent(system, seq);
-    let page = await host.agentEvents(system, { after, limit });
+    if (command === "agent-list") return await host.agents(system);
+    if (command === "agent-create") return await host.createAgent(system, { key, name });
+    if (command === "agent-delete") return await host.deleteAgent(system, key);
+    if (command === "agent-status") return await host.agentStatus(system, key);
+    if (command === "agent-append") return await host.appendAgentEvent(system, key, event);
+    if (command === "agent-redact") return await host.redactAgentEvent(system, key, seq);
+    let page = await host.agentEvents(system, key, { after, limit });
     const events = [];
     while (true) {
       if (!Array.isArray(page.events)) throw new Error("The host returned no agent event list.");
@@ -437,13 +444,20 @@ async function systemAgentRequest(command, host, system, { after = 0, limit, eve
       const next = page.events.at(-1)?.seq;
       if (!Number.isSafeInteger(next) || next <= after) throw new Error("The host returned an agent event cursor that does not advance.");
       after = next;
-      page = await host.agentEvents(system, { after, limit });
+      page = await host.agentEvents(system, key, { after, limit });
     }
   } catch (error) {
     if (error.status !== 404) throw error;
-    // A missing system is a 404 too; the feature is off only when the system answers.
-    const off = command === "agent-status" ? await host.source(system).then(() => true, () => false) : error.details?.error === "Route not found";
-    if (!off) throw error;
+    const missing = error.details?.error;
+    if (missing === "Agent not found") {
+      const unknown = new Error(`This design system has no agent "${key}"; run timds agent list to see its agents.`);
+      unknown.status = 404;
+      throw unknown;
+    }
+    // A missing system is a 404 too; the feature is off only when the system
+    // answers. Appends and redactions also 404 for an unknown ask or entry.
+    const probe = !["agent-append", "agent-redact"].includes(command) || missing === "Route not found";
+    if (!probe || !await host.source(system).then(() => true, () => false)) throw error;
     const disabled = new Error("The system agent is not enabled on this host.");
     disabled.status = 404;
     throw disabled;

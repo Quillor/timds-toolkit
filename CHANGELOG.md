@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- `timds agent status|log|note|answer|charter|tools|pause|resume|redact` reads
-  and writes a hosted design system's private agent log, for host
-  administrators on a host with the system agent enabled.
+- `timds agent list|create|delete` manages a hosted design system's agents
+  (several per system), and `timds agent status|log|note|answer|charter|tools|pause|resume|redact`
+  reads and writes one agent's private log, chosen with `--agent KEY`
+  (default `main`), for host administrators on a host with the system agent
+  enabled.
 - Consumer setup now selects its host with `consumer init --portal-url HOST` or
   `TIMDS_PORTAL_URL` on first installation. The managed `.mcp.json` HTTP
   connector uses `/api/timds/mcp`. Run init with the explicit host to migrate
