@@ -1379,10 +1379,7 @@ a private log. `timds agent list|create|delete` manages them, and
 one agent's log and writes the owner's entries (`--agent KEY`, default
 `main`), the same as Studio's Agent tab. The host allows these commands to its
 administrators today, and answers that the system agent is not enabled when
-its operator has it off. `timds agent key list|set|remove` manages the named
-secret keys an agent's tools use, set once for the organization or, with
-`--system-only`, for one system; `set` reads the value from `--file` or
-`--stdin`, never from an argument, and no command prints a value.
+its operator has it off.
 
 Hosted session agents follow the per-system hosted skill and use `@latest`.
 If a workspace enforces a binary selection, use that exact verified executable;

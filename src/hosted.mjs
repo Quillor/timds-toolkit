@@ -79,10 +79,6 @@ export async function workspaceProvider(root) {
   return normalizeProvider(state?.provider || manifest?.provider);
 }
 
-// The verb that writes an agent key. The contract names PUT; a host whose API
-// v1 has no PUT routes answers POST on the same path, so change it here only.
-const AGENT_KEY_SET_METHOD = "PUT";
-
 export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch, retryClock: clock = retryClock }) {
   const origin = cleanPortalUrl(url);
   if (!token && !resolveToken) throw new Error("A TimDS token is required; run timds login or set TIMDS_ACCESS_TOKEN.");
@@ -174,9 +170,6 @@ export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch
     agentEvents: (id, key, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
     appendAgentEvent: (id, key, input) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events`, input, 'design-systems'),
     redactAgentEvent: (id, key, seq) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
-    agentKeys: (id) => request("GET", `/${encodeURIComponent(id)}/agent-keys`, undefined, 'design-systems'),
-    setAgentKey: (id, name, input) => request(AGENT_KEY_SET_METHOD, `/${encodeURIComponent(id)}/agent-keys/${encodeURIComponent(name)}`, input, 'design-systems'),
-    removeAgentKey: (id, name, input) => request("POST", `/${encodeURIComponent(id)}/agent-keys/${encodeURIComponent(name)}/deletion`, input, 'design-systems'),
     start: (input) => request("POST", "", input),
     pull: (id) => request("GET", sessionPath(id)),
     submit: (id, input) => request("POST", `${sessionPath(id)}/submit`, input),
@@ -429,19 +422,13 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
   return { ...snapshot, conflicts: [], applied: true };
 }
 
-const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact", "agent-key-list", "agent-key-set", "agent-key-remove"];
+const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact"];
 
 /** The system agent routes. A system has several agents, each found by its
  * key. The log is read whole, following hasMore with an advancing cursor; when
- * the host has the feature off every route is a 404. Agent keys share the
- * feature flag and its sentences. */
-async function systemAgentRequest(command, host, system, { key = "main", name, after = 0, limit, event, seq, keyName, scope, value } = {}) {
+ * the host has the feature off every route is a 404. */
+async function systemAgentRequest(command, host, system, { key = "main", name, after = 0, limit, event, seq } = {}) {
   try {
-    // Agent keys belong to the system or its organization, not to one agent.
-    // Their value goes out only in the set body and never comes back.
-    if (command === "agent-key-list") return await host.agentKeys(system);
-    if (command === "agent-key-set") return await host.setAgentKey(system, keyName, { scope, value });
-    if (command === "agent-key-remove") return await host.removeAgentKey(system, keyName, { scope });
     if (command === "agent-list") return await host.agents(system);
     if (command === "agent-create") return await host.createAgent(system, { key, name });
     if (command === "agent-delete") return await host.deleteAgent(system, key);
@@ -469,14 +456,8 @@ async function systemAgentRequest(command, host, system, { key = "main", name, a
     }
     // A missing system is a 404 too; the feature is off only when the system
     // answers. Appends and redactions also 404 for an unknown ask or entry.
-    const probe = !["agent-append", "agent-redact", "agent-key-remove"].includes(command) || missing === "Route not found";
+    const probe = !["agent-append", "agent-redact"].includes(command) || missing === "Route not found";
     if (!probe || !await host.source(system).then(() => true, () => false)) throw error;
-    // A host with agents on but no key routes is older than agent keys.
-    if (command.startsWith("agent-key-") && await host.agents(system).then(() => true, () => false)) {
-      const older = new Error("This host does not offer agent keys yet; it may need an update.");
-      older.status = 404;
-      throw older;
-    }
     const disabled = new Error("The system agent is not enabled on this host.");
     disabled.status = 404;
     throw disabled;

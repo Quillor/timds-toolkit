@@ -185,10 +185,6 @@ timds agent tools --file tools.json --system-id example/core
 timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
 timds agent resume --system-id example/core
 timds agent redact 9 --yes --system-id example/core
-timds agent key list --system-id example/core
-timds agent key set search-api --file search-api.key --system-id example/core
-printf '%s' "$SEARCH_API_KEY" | timds agent key set search-api --stdin --system-only --system-id example/core
-timds agent key remove search-api --system-only --yes --system-id example/core
 ```
 
 The `agent` commands act on one hosted design system's agents and resolve the
@@ -214,25 +210,6 @@ body after confirmation, or with `--yes`. `--json` prints the host's answer;
 for `log` it is one answer holding every page's events. A host with the
 feature off answers "The system agent is not enabled on this host."; a
 signed-in principal who is not an administrator gets the host's refusal.
-
-`agent key` manages the named secret keys an agent's tools use; an agent can
-use only the keys its toolbox names. A key is set for the system's
-organization by default, so every system in it can use the key; `--system-only`
-addresses the system's own key, which wins over an organization key of the
-same name for that system's agents. `key list` prints each key's name, scope
-and last update, never a value. When a system key and an organization key share a name, the
-plain output marks the organization one "(overridden for this system)";
-`--json` prints the host's answer unchanged. `key set NAME` reads the value
-from `--file` or `--stdin`, never from an argument, trims one trailing
-newline, and refuses before sending a name that is not a lowercase letter
-followed by up to 63 lowercase letters, digits or hyphens, or a value that is
-not 1 to 4096 visible ASCII characters with inner spaces and no leading or
-trailing space (the host sends it as an HTTP header). No output or error
-repeats the value. `key remove NAME` asks for confirmation on a terminal and
-otherwise needs `--yes`. The same `--system-id`, `--portal-url` and `--json`
-handling and the same disabled-feature sentence apply; a host that has agents
-but not yet the key routes answers "This host does not offer agent keys yet;
-it may need an update."
 
 Publication waits for the host's final result, including automatic retries
 while session cleanup is `closing`. A cleanup error records the latest attempt
