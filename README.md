@@ -1373,6 +1373,24 @@ npx --yes @dtconcepts/timds@latest check
 npx --yes @dtconcepts/timds@latest submit --note "Describe the change" --json
 ```
 
+**System agents.** A hosted design system can have several agents, each with
+a private log. `timds agent list|create|delete` manages them, and
+`timds agent status|log|note|answer|charter|pause|resume|redact` reads
+one agent's log and writes the owner's entries (`--agent KEY`, default
+`main`), the same as Studio's Agent tab. The host allows these commands to its
+administrators today, checks what they send, and answers that the system
+agent is not enabled when its operator has it off.
+
+**System event stream.** A hosted design system also has one private stream
+of events from outside: mail and web posts from other tools.
+`timds stream senders|add|remove` manages who can send, and
+`timds stream log` reads what arrived. `add` prints a sender's web address
+once, and that address is the credential. The same administrators use these
+commands. Agents on one system can also write to each other: the agent that
+writes chooses whether its message wakes the other agent or waits for that
+agent's next wake. These messages show in `timds stream log` too, from the
+source `agent` with the type `agent.<from>.<to>`.
+
 Hosted session agents follow the per-system hosted skill and use `@latest`.
 If a workspace enforces a binary selection, use that exact verified executable;
 never rewrite the installation record to bypass it. Use `npm install` instead
