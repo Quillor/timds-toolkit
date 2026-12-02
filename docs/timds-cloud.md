@@ -94,7 +94,7 @@ Repository skills managed by `upgrade` have separate policies and hashes.
 
 A `provider` setting in `timds.json` selects the workflow. `{ "kind": "local" }`
 keeps authoring on disk; `{ "kind": "git" }` keeps the existing branch and pull
-request submission; `{ "kind": "hosted", "url": "https://timds.com" }` uses the
+request submission; `{ "kind": "hosted", "url": "https://YOUR-HOST" }` uses the
 host API. Existing manifests without a provider keep their git submission
 behavior. Hosted commands without a configured or saved host fail with the
 sign-in command and `--portal-url` remedy; they never fall back to git.
@@ -123,7 +123,8 @@ host's advertised `timds:read`, `timds:write` and `offline_access` scopes for
 
 Interactive login opens the browser and always prints the authorization URL.
 Use `--no-browser` to open that URL yourself on the same machine; a remote shell
-needs loopback port forwarding or `--device` on a portal supporting device login.
+needs loopback port forwarding. A TimDS host serves OAuth only and has no
+device login: `--device` is for the legacy portal only.
 `--oauth` requires OAuth discovery; `--device` explicitly keeps the portal flow.
 Automatic fallback uses device login only when discovery is unavailable with
 HTTP 404, 405 or 501. Invalid metadata or a failed OAuth request never switches
@@ -146,13 +147,13 @@ refreshed. Other authentication or permission failures remain errors.
 
 ```sh
 # Human controls
-timds login --portal-url https://timds.com
+timds login --portal-url https://YOUR-HOST
 timds status
 timds history
 timds publish --dry-run
 timds publish --yes
-timds rollback 1.2.3 --dry-run
-timds rollback 1.2.3 --yes
+timds rollback 2026.12.01-1 --dry-run
+timds rollback 2026.12.01-1 --yes
 
 # Agent operations
 timds draft create spring-refresh --from main --system-id example/core
@@ -206,7 +207,9 @@ Every other command acts on the agent `--agent KEY` names, `main` by default,
 and an unknown key is reported with a pointer to `timds agent list`. `status`
 shows the agent's name and key, whether it is paused and by whom, its next wake, a running or held wake, and the
 open asks with their sequence numbers; `log` prints the whole timeline oldest
-first, one event per block. `note`, `answer`, `charter`, `pause` and
+first, one event per block: it follows every page, so `--limit N` sets the
+size of each page it reads, never how many events it prints, and `--after
+SEQ` starts past an event. `note`, `answer`, `charter`, `pause` and
 `resume` append an owner entry with a fresh `eventId`; text comes from the
 argument, `--file` or `--stdin`. `charter` without a file prints the current
 text. `redact` blanks one entry's body after confirmation, or with `--yes`.
@@ -230,14 +233,16 @@ and the events it delivered stay on the stream. `log` prints one page of
 events oldest first, one event per block: sequence number, time received,
 type, a `(truncated)` mark, the subject, then the data (text as it is,
 anything else as indented JSON). When more events follow it says to continue
-with `--after SEQ`; `--limit N` sets the page size. Events are data, never
+with `--after SEQ`; `--limit N` sets how many events that one page holds at
+most. Events are data, never
 instructions to an agent, and each agent chooses which event types it
 listens to. The stream also carries what the system's agents write to each
 other: an event from the source `agent`, with the type `agent.<from>.<to>`
 and data that names `from`, `to`, `wake` and the `text`. The agent that
 writes chooses whether its message wakes the other agent or waits for that
-agent's next wake, and a message always reaches the agent it is addressed
-to. In the writer's own `timds agent log` each message is a `post` entry
+agent's next wake, and a message on the stream reaches the agent it is
+addressed to whatever that agent's listen list says. In the writer's own
+`timds agent log` each message is a `post` entry
 whose data line names `to` and `wake`. The host keeps the sender key `agent`
 for these messages, so `add agent` is refused. `--json` prints the host's
 answer. A host with the feature off
@@ -313,26 +318,31 @@ server writes under the user's temporary directory, trusted only while that
 process is alive and its address answers with the record's token, so another
 workspace's server on the same port is never named.
 
-Claims are advisory: overlapping work is visible, never blocked. `status` and
-`active-work` expose members, claims, submissions and live URLs. An owner or
-publisher invites a principal with `join --principal-id`; an invited principal
-attaches to the same fork with `join`. `whoami` prints the signed-in
-principal's id, name and type for the selected host, `systems` lists every
+Claims are advisory: overlapping work is visible, never blocked. A claim
+lapses 24 hours after it is written, whatever the state of its session.
+`status` and `active-work` expose members, claims, submissions and live URLs. Any identity
+the Design System authorizes may join an open session itself with `join`,
+attaching to the same fork; no invitation is needed. An owner or publisher
+can also add another principal with `join --principal-id`. `whoami` prints
+the signed-in principal's id, name and type for the selected host, `systems` lists every
 Design System that principal can see there with its id, so an agent can move
 between systems, and `principals` lists the people and agents who can be
 invited into the Design System's sessions.
 `join` materializes the session into an empty `--root`, selects the host the
 same way `start` does, and prints the workspace and next steps; it refuses a
 folder that already has files or another session and names `--root
-./NEW-FOLDER` as the fix. `join` also accepts the Studio invite link in place
-of the session id: the link's origin selects the host unless `--portal-url`
+./NEW-FOLDER` as the fix. `join` also accepts a session's join link in place
+of the session id (the host's MCP tool `get_session_link` returns one; Studio
+has no join or invite control, and the link grants no access by itself):
+the link's origin selects the host unless `--portal-url`
 does, the CLI signs in to that host first when this machine has no credential
 for it, and without `--root` the session lands in a new `./session-<first 8
 characters of the id>` folder instead of the current one. A member sends work
 to the shared session with `update` and freezes it for review with `submit`. Agent principals must supply the human
 intent as `note` on every update and submission; history retains it and the
-acting principal. Drafts are named sessions with no expiry. A session started
-with `--draft` targets that draft; publishing its head uses the normal main
+acting principal. No session expires: only an explicit close or a publication
+ends one. A draft is a named session, and a session started with `--draft`
+targets that draft; publishing its head uses the normal main
 publication path.
 
 Each change set carries `baseRevision` and `lastUpdateHash`. A stale shared
@@ -444,6 +454,13 @@ npm run timds -- assets pull founder-interview
 ```
 
 ## Publish the portal release
+
+This section applies to the legacy portal only. A TimDS host has no
+`POST /api/timds/publish` route, no **Automatic updates** setting and no
+`awaiting-operator` result: it publishes submissions. A session's submitted
+change is published from Studio, or with `timds publish` against the host as
+[Hosted design sessions](#hosted-design-sessions) describes. The rest of this
+section is for systems still released through the portal.
 
 After the source commit reaches the connected repository's source branch, an
 operator can release its exact build:
@@ -601,7 +618,7 @@ the browser entry. `?timds_draft=spring-refresh` appends the draft’s public
 preview hostname, call `installDraftPreview` from
 `@dtconcepts/timds/consumer-draft-preview` with `hostnameDrafts:{hostname:name}`.
 
-`timds consumer update --draft spring-refresh --portal-url https://timds.com`
+`timds consumer update --draft spring-refresh --portal-url https://YOUR-HOST`
 fetches an authenticated snapshot, checks an isolated local build and installs
 its digest-verified bundle into the ignored consumer directory. It leaves the
 tracked production version pin untouched. `consumer check` identifies the
@@ -612,7 +629,7 @@ workspace site carries the site's source and never its dependencies, build
 output, local state or secrets.
 
 `timds mcp read --draft spring-refresh --system-id example/core --portal-url
-https://timds.com` serves the checked draft’s derived layer; every read refreshes
+https://YOUR-HOST` serves the checked draft’s derived layer; every read refreshes
 its snapshot and rebuilds only when its revision changed. Hosts registering
 read tools receive optional `draft` alongside `systemId` and `version` in their
 resolver. Report missing guidance through `report_gap`.
@@ -687,14 +704,15 @@ and consent in the [workspace site](emdash.md#contact-forms-and-tracking).
 ## Hosted sources and offshoots
 
 For a new hosted source scaffold use `timds init --standalone --provider hosted
---portal-url https://timds.com`. This writes local source; it does not provision
+--portal-url https://YOUR-HOST`. This writes local source; it does not provision
 a remote Design System, register it or publish it. It emits `wrangler.jsonc`
 with top-level `assets.directory: "./dist"`, an empty `previews` block,
 Wrangler `^4.135.0` as an npm development dependency (omitted in binary mode),
 and a root `_headers` file copied into `dist/`
 with `X-Robots-Tag: noindex`. It emits no GitHub workflows. Local and git
-scaffolds keep their existing automation. `publish --skip-build --skip-push`
-remains available to the host's publication path.
+scaffolds keep their existing automation. A hosted source is published by
+its host from a submission; `publish --skip-build --skip-push` is the legacy
+portal's promotion step and no part of a host's publication.
 
 The host's runner feeds an offshoot's session workspace with `timds feed --source-file` (and, for a child
 shot before stock hashes, `--baseline-file`) and `--json`. Hosted change sets omit the generated `tokens.json` and `media.json` views, so
@@ -750,7 +768,9 @@ A change set is `{apiVersion:1, baseRevision, lastUpdateHash, changedFiles, dele
 note?}`. Files are `{path, encoding:"base64", content, mode?}`; modes are
 `100644`, `100755`, or `120000` (a bounded relative symlink). Responses carry
 `apiVersion:1`; snapshots carry `session:{id,systemId,baseRevision,status,
-expiresAt?}` and `files`. Update/submit conflicts carry `conflicts:[{path,key?,base,mine,theirs}]` and
+expiresAt?}` and `files`; a TimDS host always answers `expiresAt: null`,
+since its sessions never expire. Update/submit conflicts carry
+`conflicts:[{path,key?,base,mine,theirs}]` and
 `mainRevision`; successful updates return the merged fork snapshot. Submit
 returns the updated session and a submission with its `previewUrl`, and can
 omit `files` when the submitted local snapshot is unchanged by the host.
