@@ -871,7 +871,10 @@ records the stamp's `sourceCommit` (and
 `consumer init --system` without a label refuse, since such a publication
 carries no label to pin. Sync refuses a publication that retired its bundle,
 even when the CDN retains the previous bundle's files. `url` overrides the public prefix
-(default `https://design-systems.timds.com/<systemId>/artifact`). A developer
+(default `https://design-systems.timds.com/<systemId>/artifact`). A system
+published by a TimDS host needs `url` set to its public root, without a
+trailing slash; without it sync assumes the default's different host layout
+and fails. A developer
 working on both repositories symlinks `design-system/` to a Design System
 checkout; `sync` leaves a symbolic link alone, and the checkout serves the
 same paths live. `consumer check` validates that checkout and its design
@@ -1350,7 +1353,8 @@ first, then the nearest session's recorded host (or the workspace's hosted
 `provider.url` outside a session), then
 `TIMDS_PORTAL_URL`, the saved selected login, or `https://timds.com`. It uses OAuth with PKCE on a host
 that advertises it and the portal's device login otherwise (`--oauth`,
-`--device`, `--no-browser`). Credentials stay outside the repository in the
+`--device`, `--no-browser`); a TimDS host serves OAuth only, and `--device`
+is for the legacy portal only. Credentials stay outside the repository in the
 owner-only TimDS credentials file; `TIMDS_ACCESS_TOKEN` is the
 non-interactive alternative. `timds auth status` and `timds auth logout`
 select the same host.
@@ -1399,7 +1403,7 @@ of `npm ci` when the fetched source has no lockfile.
 `timds skills install --portal-url https://YOUR-HOST --system-id example/core`
 adds the per-system hosted skill (`timds-<system>`, rendered from
 `skills/timds-hosted-design-system/`) beside the designer skills. `timds init
---standalone --provider hosted --portal-url https://timds.com` scaffolds local
+--standalone --provider hosted --portal-url https://YOUR-HOST` scaffolds local
 source configured for a host; it does not create or register a system there.
 Hosted creation through `systems create` is not an implemented command.
 The `live` block in `timds.json` opts a system into native
@@ -1409,10 +1413,15 @@ hot module replacement in hosted live previews.
 submission (or `--submission`) after rechecking current main and the
 publisher grant, and requires confirmation (`--yes`; `--dry-run` reports
 conflicts and checks without publishing); `timds rollback VERSION` also
-requires a publisher and confirmation. In a Git checkout, `timds publish`
-builds and checks, pushes `artifact.publishRef`, and asks the portal to
-promote that exact build with an operator token. `extract --publish` uploads
-the derived layer and consumer bundle to the host's CDN.
+requires a publisher and confirmation. A TimDS host publishes submissions
+only: a session's submitted change, from Studio or with `timds publish`
+against the host. In a Git checkout, `timds publish` builds and checks,
+pushes `artifact.publishRef`, and asks the legacy portal to promote that
+exact build with an operator token; that path applies to the legacy portal
+only, and a TimDS host has no such route. `extract --publish` uploads
+the derived layer and consumer bundle through the legacy portal's artifact
+upload route, so it is for the legacy portal only as well: a TimDS host does
+not serve that route and publishes the derived layer itself.
 
 **Hosted sites.** `timds status` gives the live site preview address and
 `timds diagnostics` reads its dev output when the preview fails. Use
@@ -1425,11 +1434,12 @@ reference for deployment history and administrator retries.
 **Media.** `timds assets publish` uploads staged `media-local/` files to the
 host's public storage (Git `submit` does this first); `assets pull KEY`
 restores one and `assets backfill-metadata` measures older catalog entries
-from their public URLs. Uploads and `extract --publish` go to the open hosted
+from their public URLs. Uploads go to the open hosted
 session's host, else `--portal-url`, `TIMDS_PORTAL_URL`, `timds.json`
 `media.portalUrl`, or the saved login; the retired `https://timds.com` portal
-that older scaffolds recorded there is skipped, and `extract --publish`
-refuses in a hosted session, whose host publishes the derived layer.
+that older scaffolds recorded there is skipped. `extract --publish` selects
+its portal the same way outside a session, is for the legacy portal only,
+and refuses in a hosted session, whose host publishes the derived layer.
 
 **Consumers.** `timds consumer register` and `timds consumer updates` enrol a
 product for hosted pin updates and read their receipts; `timds consumer
@@ -1439,7 +1449,8 @@ notes` reads and resolves designer notes left on a preview;
 `timds consumer init --draft-preview` and `timds consumer update --draft
 NAME` preview an unpublished draft. Published pins fetch from
 `https://design-systems.timds.com/<systemId>/artifact` unless `url` overrides
-it.
+it; a system published by a TimDS host needs `url` set to its public root,
+since without it sync assumes a different host layout and fails.
 
 **Hosted MCP.** `timds mcp` started in an empty workspace with
 `TIMDS_PORTAL_URL` set serves the hosted editing tools, and `timds mcp read

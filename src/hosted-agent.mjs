@@ -26,7 +26,9 @@ ${AGENT_USAGE}
   notes, answer their asks, set their charter, and pause or resume them.
   --agent selects one by key (default main). A new agent starts paused, and a
   deleted agent's key cannot be reused. charter without --file or --stdin
-  prints the current text. The host checks keys, names and text sizes and
+  prints the current text. log prints the whole log after --after SEQ, oldest
+  first: it reads every page, and --limit N sets the size of each page, not
+  how many events are printed. The host checks keys, names and text sizes and
   answers with its own message. --json prints the host's answer as-is.
 `;
 // Digits Number() carries exactly; the host decides which numbers it accepts.

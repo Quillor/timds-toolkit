@@ -62,7 +62,7 @@ const CONSUMER_HELP = `Usage:
   timds consumer preview [--app NAME] [--root PATH] [--output DIR] [--base REF] [--no-install] [--ready-timeout SECONDS] [--publish] [--pull-request N] [--portal-url URL]
   timds consumer init [--root PATH] [--system ID [--version VERSION] [--url URL]] [--force] [--skip-install] [--portal-url URL] [--draft-preview]
   timds consumer scaffold emdash --root PATH --design-system GIT_URL [--platform cloudflare|node] [--stylesheet PATH]... [--site-url URL] [--portal-url URL] [--skip-install]
-  timds consumer scaffold emdash --workspace [--root PATH] [--skip-install]
+  timds consumer scaffold emdash --workspace [--root PATH] [--content-profile portable-text|html] [--skip-install]
   timds consumer notes [--root PATH] [--app NAME] [--pull-request N] [--all] [--json] [--portal-url URL]
   timds consumer notes resolve ID [ID...] [--commit SHA] [--dismiss] [--root PATH] [--portal-url URL]
 

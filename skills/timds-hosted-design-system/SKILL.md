@@ -35,9 +35,10 @@ executable), stop and tell the designer; never change
    itself only from an interactive terminal, so give the designer that URL
    and stop: they sign in there as themselves, on this machine, because the
    sign-in returns to a listener on this machine's loopback address. In a
-   remote shell, or when the host answers that it does not advertise OAuth,
-   use `--device` where the host supports it: the command prints an
-   `Enter code:` line for the designer to type on the page it names.
+   remote shell, forward that listener's port (the `redirect_uri` in the
+   printed URL names it) to the machine with the designer's browser. Do
+   not use `--device`: a TimDS host serves OAuth only, and device login is
+   for the legacy portal.
    Continue once the command reports success. A saved credential is reused
    on later runs; `--force` signs in again or switches accounts.
 2. `timds whoami` confirms the host and who you are signed in as. Report the
@@ -57,8 +58,11 @@ executable), stop and tell the designer; never change
 Ask what the designer wants to change before fetching anything, unless they
 already said. Then pick one:
 
-- **Join** when a session is already open for this work. With the Studio
-  invite link: `timds join "<invite link>"`; it signs in to the link's host
+- **Join** when a session is already open for this work. Anyone this
+  design system authorizes can join an open session; no invitation is
+  needed. With a join link for the session (the host's `get_session_link`
+  tool returns one; Studio has no join or invite control):
+  `timds join "<invite link>"`; it signs in to the link's host
   if needed and puts the session in a new `./session-<first 8 characters
   of the id>` folder, which it prints. With a bare id:
   `timds join <session id> --root ./<new folder> --portal-url __HOST_ORIGIN__`.
@@ -71,9 +75,10 @@ already said. Then pick one:
   into a folder that does not exist yet or is empty. Keep it beside the
   folder you run from, not inside another checkout. An interrupted start
   is retried in the same folder. A session you start is yours alone until
-  someone is invited into it.
-- **Share a draft** when the work will take several people or several days.
-  A draft is a named session that never expires:
+  someone else joins it, which anyone this design system authorizes can do.
+- **Share a draft** when the work will take several people or several
+  sittings. No session expires, a draft or any other: only a close or a
+  publication ends one. A draft is a named session:
   `timds draft create <name> --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__`
   (`--from main|VERSION` picks its base), then
   `timds start __SYSTEM_ID__ --draft <name> --root ./<folder> --portal-url __HOST_ORIGIN__`.
@@ -102,7 +107,8 @@ of. There, before editing anything, run `timds active-work` to see who else
 is working and on which files, then say which are yours with the designer's
 intent: `timds claim --on "<glob>,<glob>" --note "<what the designer wants>"`
 (`timds start` takes the same `--on` and `--note`). Claims are advisory and
-visible to everyone in the session. Do not edit paths another agent has
+visible to everyone in the session, and each lapses 24 hours after it is
+written while the session stays open. Do not edit paths another agent has
 claimed; tell the designer about the overlap instead.
 
 Read the workspace's `AGENTS.md` and `README.md` before editing. They hold the
@@ -213,7 +219,9 @@ close` has closed answers every later command with "closed": its folder is
 finished; start or join the next session in a new folder beside it. Close a
 session (`timds sessions close`, in its folder) or a draft
 (`timds draft close <name> --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__`)
-only when the designer asks.
+only when the designer asks. Only the session's owner or a publisher may
+close a session: the host answers anyone else 403 "Only the session owner or
+a publisher may close a session", so report that instead of retrying.
 
 ## Switching
 

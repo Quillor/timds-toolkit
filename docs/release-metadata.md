@@ -201,6 +201,9 @@ installs (`consumer scaffold emdash --workspace`, see
 }
 ```
 
+The example is abridged at version 3; this release's `version` is 11, with
+one `history` entry for each version from 1 to 11.
+
 `version` equals `templates/emdash/site.json` `version`, the `template` a
 site records in `.timds/emdash.json`; `history` has one entry per version from
 1, each with a short list of what that version changed. Like `hostContract`
@@ -221,7 +224,10 @@ Hosted workspace templates use `emdashWorkspaceContract: 3` and
 `emdashSectionsContract: 2`. Template 4 adds
 `emdashCompositionContract: 1`. Template 5 adds `emdashTrackingContract: 1`
 for the contact schema. Template 6 retains that tracking contract and extends
-contact forms to mounted previews and custom layouts. The host selects the acknowledgment from the site's
+contact forms to mounted previews and custom layouts. Template 7 raises it to
+`emdashTrackingContract: 2`, and templates 8 through 11 use template 7's
+capabilities: a hosted build of any of them acknowledges
+`{ template: 7, workspace: 3, sections: 2, composition: 1, tracking: 2 }`. The host selects the acknowledgment from the site's
 recorded template and verifies the matching build metadata. Standalone Astro
 builds run without a host acknowledgment. The section declaration stays at
 version 2 and permits nested literal prefixes.

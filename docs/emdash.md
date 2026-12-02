@@ -581,10 +581,12 @@ build integrations can retain the design integration's `api.getSections`
 function and call it after `astro:config:setup` for the same data. Astro strips
 extra integration properties while resolving configuration, so that function
 must be captured from the original configuration. A hosted discovery integration
-must acknowledge the installed template, workspace and sections capabilities.
-Template 4 additionally requires the composition capability, through
-`api.acknowledgeHostedSections({ template: 4, workspace: 3, sections: 2, composition: 1 })`
-before configuration resolves. A hosted build without that acknowledgement
+must acknowledge the installed template, workspace, sections, composition and
+tracking capabilities, through
+`api.acknowledgeHostedSections({ template: 7, workspace: 3, sections: 2, composition: 1, tracking: 2 })`
+before configuration resolves. Templates 8 through 11 use template 7's
+capabilities, so their integration accepts `template: 7` while the site's
+record keeps its own version. A hosted build without that acknowledgement
 fails; standalone builds do not need it.
 
 Editing the declaration, shared schema or seed restarts development to rebuild
@@ -732,7 +734,7 @@ The generated canonical link and discovery entry assume division pages
 are public and indexable. Sites can use the template without adding a
 divisions declaration.
 
-The scaffold writes template 4 for a new workspace site. For an existing
+The scaffold writes the current template, 11, for a new workspace site. For an existing
 site, generate a comparison scaffold in a disposable workspace and port
 the composition integration, virtual module types, catch-all page, article
 routes and layout wrappers into the existing site while preserving local

@@ -289,6 +289,7 @@ npm run timds -- sever --yes   # explicit noninteractive confirmation
 
 Sever removes only `.timds/parent.json`, permanently discarding its feed
 baseline. Source remains as it was and the system becomes independent.
-Review and commit the deletion. It is unavailable in a hosted session. For a
-hosted source, the host catalog must also be severed before publishing; that
-catalog operation is a separate host follow-up and is not performed here.
+Review and commit the deletion. It is unavailable in a hosted session, and
+no local step applies to a hosted source: a host administrator severs it
+with `POST /api/timds/admin/systems/{source}/sever`, and the host removes
+`.timds/parent.json` itself in the system's next publication.
