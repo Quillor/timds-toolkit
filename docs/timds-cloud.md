@@ -182,14 +182,20 @@ timds draft close spring-refresh
 timds agent list --system-id example/core
 timds agent create tokens --name 'Token keeper' --system-id example/core
 timds agent delete tokens --yes --system-id example/core
+timds agent rename tokens --name 'Token steward' --system-id example/core
 timds agent status --system-id example/core
+timds agent snapshot --out ./agent-main --system-id example/core
 timds agent log --system-id example/core
 timds agent note 'Review the button tokens this week' --system-id example/core
+timds agent note 'Review the button tokens this week' --event-id 3f1c2a9e-5b7d-4e8f-9a0b-1c2d3e4f5a6b --system-id example/core
 timds agent answer 12 --file answer.md --system-id example/core
 timds agent charter --file charter.md --system-id example/core
 timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
+timds agent status --agent tokens --system-id example/core
 timds agent resume --system-id example/core
 timds agent redact 9 --yes --system-id example/core
+timds agent settings
+timds agent settings --soul-file soul.md --wake-min 1800
 
 # System event stream (host administrators today)
 timds stream senders --system-id example/core
@@ -208,18 +214,46 @@ its refusals (a malformed key, a key in use or used before, too many agents,
 a text that is too long) are shown as it gives them. `delete KEY` erases that
 agent's log and its key cannot be used
 again; it asks for confirmation on a terminal and otherwise needs `--yes`.
-Every other command acts on the agent `--agent KEY` names, `main` by default,
-and an unknown key is reported with a pointer to `timds agent list`. `status`
+`rename KEY --name NAME` changes an agent's name; its key never changes.
+Every other command acts on the agent `--agent KEY` names, and an unknown key
+is reported with a pointer to `timds agent list`. Without `--agent` the
+command first reads the system's agents: with exactly one it acts on that
+agent, whatever its key; with none it stops and says to create one; with
+several it stops before sending anything and lists each agent's key and name,
+so a write never lands on an agent nobody named. Pass `--agent KEY` whenever
+a system may have more than one agent; it also saves that read. `status`
 shows the agent's name and key, whether it is paused and by whom, its next wake, a running or held wake, and the
-open asks with their sequence numbers; `log` prints the whole timeline oldest
+open asks with their sequence numbers; from a host that reports them it also
+shows how the last wake ended (its outcome, and its reason and step when it
+failed), the failure count and when the next retry is due, the latest
+snapshot's file names and sizes, and the agent's own principal id.
+`snapshot` prints the files the agent last saved for itself, each with its
+name and size, then its text; `--out DIR` writes them into `DIR` instead
+(creating it), and refuses the whole snapshot if a file name is not a plain
+name, so nothing is written outside `DIR`. `log` prints the whole timeline oldest
 first, one event per block: it follows every page, so `--limit N` sets the
 size of each page it reads, never how many events it prints, and `--after
 SEQ` starts past an event. `note`, `answer`, `charter`, `pause` and
-`resume` append an owner entry with a fresh `eventId`; text comes from the
-argument, `--file` or `--stdin`. `charter` without a file prints the current
+`resume` append an owner entry with a fresh `eventId`, or the one
+`--event-id UUID` gives; text comes from the argument, `--file` or `--stdin`.
+Each prints the id it sends as an `Event id:` line before sending it (on
+standard error with `--json`, so standard output stays the host's answer). The
+host records an id once: the same command again with the same id and content
+answers with the event already recorded, so a caller that lost the answer can
+retry safely, and the same id with different content is refused with 409. `charter` without a file prints the current
 text. `redact` blanks one entry's body after confirmation, or with `--yes`.
-`--json` prints the host's answer;
-for `log` it is one answer holding every page's events. A host with the
+`settings` acts on the whole host, not one design system or one agent, and
+only a host administrator can use it: it shows the four agent settings that
+govern every agent of every design system on the host (the model, the soonest and latest wake in seconds, and the soul's size
+and text), each marked as set on the host or the deployment default, and
+nothing else of the host's settings. `--soul-file PATH` or `--soul-stdin`,
+`--model ID`, `--wake-min SECONDS` and `--wake-max SECONDS` change only the
+settings named: the command reads the current revision, sends one change
+carrying it, and prints the result. When the settings changed in the meantime
+the host refuses the change and the command says to run it again; it does not
+retry by itself. `--json` prints the host's answer;
+for `log` it is one answer holding every page's events, and for `settings`
+only its agent settings and revision. A host with the
 feature off answers "The system agent is not enabled on this host.", and one
 without the agent routes "This host does not offer system agents; it may need
 an update."; a signed-in principal who is not an administrator gets the

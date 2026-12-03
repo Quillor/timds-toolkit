@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -39,18 +39,39 @@ const streamed = [
   { seq: 2, at: "2026-12-01T10:30:02.000Z", source: "deploys", type: "deploys.finished", id: "build-7", time: null, subject: null, truncated: true, data: { status: "ok", url: "https://example.com/builds/7" } },
 ];
 const senderAddress = "https://studio.example.com/in?t=synthetic-sender-address";
+// What a newer host adds to an agent's status.
+const richStatus = {
+  ...status, principalId: randomUUID(), failures: { count: 2, retryAt: "2026-12-01T13:00:00.000Z" },
+  lastWake: { id: randomUUID(), trigger: "time", attempt: 3, startedAt: "2026-12-01T12:00:00.000Z", endedAt: "2026-12-01T12:04:00.000Z", outcome: "failed", durationMs: 240000, reason: "The build failed", step: "check" },
+  snapshot: { seq: 9, at: "2026-12-01T11:00:00.000Z", files: [{ name: "notes.md", bytes: 13 }, { name: "plan.txt", bytes: 6 }] },
+};
+const snapshotFiles = { "notes.md": "Buttons next.", "plan.txt": "Ship.\n" };
+// The host's settings answer: the agent fields beside others and a secret's state.
+const hostSettings = () => ({
+  revision: 4, updatedAt: "2026-12-01T09:00:00.000Z", secrets: { formDestinationAuthValue: { configured: true } },
+  settings: {
+    agentSoul: { value: null, default: "You look after a design system.", effective: "You look after a design system." },
+    agentModel: { value: "example-model-2", default: "example-model-1", effective: "example-model-2" },
+    agentWakeMinSeconds: { value: null, default: "3600", effective: "3600" },
+    agentWakeMaxSeconds: { value: null, default: "2592000", effective: "2592000" },
+    composeModel: { value: null, default: "example-compose-model", effective: "example-compose-model" },
+    formDestinationUrl: { value: "https://forms.example.com/in", default: null, effective: "https://forms.example.com/in" },
+  },
+});
 
 // `refusal` is the sentence a host gives on every agent and stream route: its
 // own when the feature is off, the router's when it is too old to have the
 // routes. `command` is the CLI group the fixture runs.
-async function fixture(t, { refusal, command = "agent" } = {}) {
+async function fixture(t, { refusal, command = "agent", agentStatus = status, files = snapshotFiles, settingsRace = false, initialAgents = [main] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "timds-agent-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
   let seq = timeline.length;
-  const agents = [main];
-  const used = new Set(["main"]);
+  const agents = initialAgents.map(agent => ({ ...agent }));
+  const used = new Set(agents.map(agent => agent.key));
   const senders = [];
+  const settings = hostSettings();
+  const appended = new Map();
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -59,6 +80,18 @@ async function fixture(t, { refusal, command = "agent" } = {}) {
       authorization: request.headers.authorization, body: chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined };
     requests.push(entry);
     const send = (code, payload) => { response.writeHead(code, { "Content-Type": "application/json" }); response.end(JSON.stringify(payload)); };
+    if (!refusal && entry.path === "/api/timds/admin/host-settings") {
+      if (request.method === "GET") {
+        const answer = { apiVersion: 1, ...structuredClone(settings) };
+        // Another administrator saves between this read and the change.
+        if (settingsRace) settings.revision += 1;
+        return send(200, answer);
+      }
+      if (entry.body.expectedRevision !== settings.revision) return send(409, { error: "Host settings changed. Reload them before saving" });
+      for (const [name, value] of Object.entries(entry.body.settings)) settings.settings[name] = { ...settings.settings[name], value, effective: value ?? settings.settings[name].default };
+      settings.revision += 1;
+      return send(200, { apiVersion: 1, ...structuredClone(settings) });
+    }
     if (!refusal && entry.path.startsWith(`${base}/stream`)) {
       const route = `${request.method} ${entry.path.slice(base.length)}`;
       if (route === "GET /stream") {
@@ -93,15 +126,29 @@ async function fixture(t, { refusal, command = "agent" } = {}) {
       agents.splice(agents.indexOf(agent), 1);
       return send(200, { apiVersion: 1, sourceId, agent: { ...agent, deletedAt: "2026-12-01T12:00:00.000Z" } });
     }
-    if (request.method === "GET" && rest === "") return send(200, { apiVersion: 1, ...status });
+    if (request.method === "GET" && rest === "") return send(200, { apiVersion: 1, ...agentStatus });
+    if (request.method === "POST" && rest === "/name") {
+      agent.name = entry.body.name;
+      return send(200, { apiVersion: 1, sourceId, agent });
+    }
+    if (request.method === "GET" && rest === "/snapshot") {
+      return send(200, { apiVersion: 1, sourceId, ...(Object.keys(files).length ? { seq: 9, at: "2026-12-01T11:00:00.000Z", files } : { seq: null, at: null, files: {} }), redactedAt: null });
+    }
     if (request.method === "GET" && rest === "/events") {
       const after = Number(entry.query.get("after"));
       const page = timeline.filter(item => item.seq > after).slice(0, Number(entry.query.get("limit")) || 100);
       return send(200, { apiVersion: 1, sourceId, events: page, latestSeq: timeline.length, hasMore: page.at(-1)?.seq < timeline.length });
     }
     if (request.method === "POST" && rest === "/events") {
-      const { kind, body, refs = {} } = entry.body;
-      return send(201, { apiVersion: 1, sourceId, event: event(++seq, "owner", kind, body ?? null, { refs }) });
+      // The host records an event id once: the same content again is the same event.
+      const { eventId, kind, body, refs = {} } = entry.body;
+      const content = JSON.stringify([kind, body ?? null, refs]);
+      const prior = appended.get(eventId);
+      if (prior && prior.content !== content) return send(409, { error: "This eventId was already used for a different event" });
+      if (prior) return send(201, { apiVersion: 1, sourceId, event: prior.event });
+      const recorded = event(++seq, "owner", kind, body ?? null, { id: eventId, refs });
+      appended.set(eventId, { content, event: recorded });
+      return send(201, { apiVersion: 1, sourceId, event: recorded });
     }
     send(404, { error: "Route not found" });
   });
@@ -110,7 +157,9 @@ async function fixture(t, { refusal, command = "agent" } = {}) {
   t.after(() => new Promise(resolve => server.close(resolve)));
   const portal = `http://127.0.0.1:${server.address().port}`;
   const run = async (args, { input = "", code: expected = 0 } = {}) => {
-    const child = spawn(process.execPath, [cli, command, ...args, "--system-id", systemId, "--portal-url", portal], {
+    // The agent settings are the host's own and take no design system.
+    const system = command === "agent" && args[0] === "settings" ? [] : ["--system-id", systemId];
+    const child = spawn(process.execPath, [cli, command, ...args, ...system, "--portal-url", portal], {
       cwd: directory, env: { ...process.env, TIMDS_ACCESS_TOKEN: "synthetic-cli-token" }, signal: AbortSignal.timeout(10_000),
     });
     const stdout = [];
@@ -143,8 +192,10 @@ test("the agent CLI reads and writes a system agent log over HTTP", async t => {
   assert.match(log, /^#4 .* host  wake_ended\ndata: \{"outcome":"ok"/m);
   assert.ok(log.indexOf("#1 ") < log.indexOf("#4 "));
 
-  assert.match((await run(["note", "Use the example.com palette next."])).stdout, /^Note recorded as agent event #5\.$/m);
+  const noted = (await run(["note", "Use the example.com palette next."])).stdout;
+  assert.match(noted, /^Note recorded as agent event #5\.$/m);
   const note = requests.at(-1);
+  assert.equal(noted, `Event id: ${note.body.eventId}\nNote recorded as agent event #5.\n`);
   assert.equal(note.method, "POST");
   assert.equal(note.path, `${base}/agents/main/events`);
   assert.equal(note.version, "1");
@@ -243,4 +294,113 @@ test("the stream CLI manages senders, reads the system's event stream and says w
   const old = await fixture(t, { command: "stream", refusal: "Route not found" });
   assert.equal((await old.run(["log"], { code: 1 })).stderr, "TimDS: This host does not offer the system event stream; it may need an update.\n");
   assert.equal(old.requests.length, 1);
+});
+
+test("the agent CLI renames an agent, reads its snapshot and status, and retries a write by its event id", async t => {
+  const { directory, requests, run } = await fixture(t, { agentStatus: richStatus });
+
+  assert.equal((await run(["rename", "main", "--name", " Token keeper "])).stdout, "Renamed agent main to Token keeper.\n");
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).path, requests.at(-1).body], ["POST", `${base}/agents/main/name`, { name: "Token keeper", apiVersion: 1 }]);
+
+  const plain = (await run(["status"])).stdout;
+  assert.match(plain, /^Last wake: ended 2026-12-01T12:04:00\.000Z, failed \(The build failed, step check\)$/m);
+  assert.match(plain, /^Failures: 2, retry due 2026-12-01T13:00:00\.000Z$/m);
+  assert.match(plain, /^Snapshot: #9 2026-12-01T11:00:00\.000Z: notes\.md \(13 bytes\), plan\.txt \(6 bytes\)$/m);
+  assert.match(plain, new RegExp(`^Principal: ${richStatus.principalId}$`, "m"));
+
+  assert.equal((await run(["snapshot"])).stdout, "Snapshot #9  2026-12-01T11:00:00.000Z  2 files\n\n== notes.md (13 bytes) ==\nButtons next.\n\n== plan.txt (6 bytes) ==\nShip.\n\n");
+  assert.deepEqual(JSON.parse((await run(["snapshot", "--json"])).stdout).files, snapshotFiles);
+  const out = path.join(directory, "snapshot", "main");
+  assert.equal((await run(["snapshot", "--out", out])).stdout, `Wrote ${path.join(out, "notes.md")} (13 bytes)\nWrote ${path.join(out, "plan.txt")} (6 bytes)\n`);
+  assert.deepEqual((await readdir(out)).sort(), ["notes.md", "plan.txt"]);
+  assert.equal(await readFile(path.join(out, "plan.txt"), "utf8"), "Ship.\n");
+
+  const eventId = randomUUID();
+  const first = await run(["note", "Warm the accent.", "--event-id", eventId, "--json"]);
+  assert.equal(first.stderr, `Event id: ${eventId}\n`);
+  assert.equal(requests.at(-1).body.eventId, eventId);
+  const recorded = JSON.parse(first.stdout);
+  assert.equal(recorded.event.id, eventId);
+  // A retry after an uncertain outcome is the same event; other content under that id is refused.
+  assert.equal((await run(["note", "Warm the accent.", "--event-id", eventId])).stdout, `Event id: ${eventId}\nNote recorded as agent event #${recorded.event.seq}.\n`);
+  assert.match((await run(["note", "Cool the accent.", "--event-id", eventId], { code: 1 })).stderr, /TimDS host returned 409: This eventId was already used for a different event/);
+  const sent = requests.length;
+  await run(["pause", "--event-id", "not-a-uuid"], { code: 1 });
+  await run(["status", "--event-id", eventId], { code: 1 });
+  assert.equal(requests.length, sent);
+
+  const older = await fixture(t);
+  assert.doesNotMatch((await older.run(["status"])).stdout, /Last wake|Failures|Snapshot|Principal/);
+});
+
+test("the agent CLI refuses a snapshot file name that would leave --out and says when there is no snapshot", async t => {
+  const unsafe = await fixture(t, { files: { "notes.md": "ok", "../escape.md": "no" } });
+  const out = path.join(unsafe.directory, "out");
+  assert.match((await unsafe.run(["snapshot", "--out", out], { code: 1 })).stderr, /not a plain file name: "\.\.\/escape\.md"\. Nothing was written\./);
+  await assert.rejects(readdir(out), { code: "ENOENT" });
+
+  const empty = await fixture(t, { files: {} });
+  assert.equal((await empty.run(["snapshot"])).stdout, "This agent has no snapshot.\n");
+});
+
+test("the agent settings command shows and changes only the agent settings, and stops on a concurrent change", async t => {
+  const { directory, requests, run } = await fixture(t);
+  const shown = (await run(["settings"])).stdout;
+  assert.equal(shown, [
+    "Host-wide agent settings, for every agent of every design system (revision 4)",
+    "Model: example-model-2 (set here)",
+    "Soonest wake: 3600 seconds (host default)",
+    "Latest wake: 2592000 seconds (host default)",
+    "Soul: 31 bytes (host default)",
+    "",
+    "You look after a design system.",
+    "",
+  ].join("\n"));
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).path], ["GET", "/api/timds/admin/host-settings"]);
+  const json = JSON.parse((await run(["settings", "--json"])).stdout);
+  assert.deepEqual(Object.keys(json.settings), ["agentSoul", "agentModel", "agentWakeMinSeconds", "agentWakeMaxSeconds"]);
+  assert.equal("secrets" in json, false);
+  assert.doesNotMatch(JSON.stringify(json), /forms\.example\.com|compose/);
+
+  const soul = path.join(directory, "soul.md");
+  await writeFile(soul, "Keep the system calm.\n");
+  const saved = (await run(["settings", "--soul-file", soul, "--wake-min", "600"])).stdout;
+  assert.match(saved, /^Saved 2 agent settings\.\nHost-wide agent settings, for every agent of every design system \(revision 5\)\n/);
+  assert.match(saved, /^Soonest wake: 600 seconds \(set here\)$/m);
+  assert.match(saved, /^Soul: 22 bytes \(set here\)$/m);
+  assert.deepEqual([requests.at(-1).method, requests.at(-1).body], ["PATCH", { expectedRevision: 4, settings: { agentSoul: "Keep the system calm.\n", agentWakeMinSeconds: "600" }, apiVersion: 1 }]);
+
+  const raced = await fixture(t, { settingsRace: true });
+  assert.equal((await raced.run(["settings", "--model", "example-model-3"], { code: 1 })).stderr, "TimDS: The agent settings changed in the meantime; nothing was saved. Run the command again.\n");
+  assert.deepEqual(raced.requests.map(item => item.method), ["GET", "PATCH"]);
+  await raced.run(["settings", "--wake-max", "1.5"], { code: 1 });
+  assert.equal(raced.requests.length, 2);
+});
+
+test("without --agent a per-agent command uses the system's only agent and stops when there are several or none", async t => {
+  // One agent, whatever its key: used, after one read of the list.
+  const tokens = { ...main, id: randomUUID(), key: "tokens", name: "Token keeper" };
+  const one = await fixture(t, { initialAgents: [tokens] });
+  assert.match((await one.run(["note", "Warm the accent."])).stdout, /^Note recorded as agent event #5\.$/m);
+  assert.deepEqual(one.requests.map(item => `${item.method} ${item.path}`), [`GET ${base}/agents`, `POST ${base}/agents/tokens/events`]);
+  await one.run(["status", "--agent", "tokens"]);
+  assert.equal(one.requests.length, 3);
+
+  // Several: refused before any write, each agent named.
+  const several = await fixture(t, { initialAgents: [main, tokens] });
+  const refused = "TimDS: This design system has 2 agents. Pass --agent KEY to choose one:\n  main  Main\n  tokens  Token keeper\n";
+  for (const args of [["note", "Warm the accent."], ["pause", "--event-id", randomUUID()], ["redact", "2", "--yes"], ["snapshot", "--out", path.join(several.directory, "out")], ["status"]]) {
+    const { stdout, stderr } = await several.run(args, { code: 1 });
+    assert.equal(stderr, refused);
+    assert.equal(stdout, "");
+  }
+  assert.deepEqual([...new Set(several.requests.map(item => `${item.method} ${item.path}`))], [`GET ${base}/agents`]);
+  await assert.rejects(readdir(path.join(several.directory, "out")), { code: "ENOENT" });
+  assert.match((await several.run(["note", "Warm the accent.", "--agent", "tokens"])).stdout, /^Note recorded/m);
+  assert.equal(several.requests.at(-1).path, `${base}/agents/tokens/events`);
+
+  // None: refused with how to make one.
+  const none = await fixture(t, { initialAgents: [] });
+  assert.equal((await none.run(["log"], { code: 1 })).stderr, "TimDS: This design system has no agents. Create one with timds agent create KEY --name NAME.\n");
+  assert.equal(none.requests.length, 1);
 });

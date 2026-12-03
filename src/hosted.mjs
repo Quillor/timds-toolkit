@@ -170,6 +170,10 @@ export function createHostProvider({ url, token, resolveToken, fetchImpl = fetch
     agentEvents: (id, key, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
     appendAgentEvent: (id, key, input) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events`, input, 'design-systems'),
     redactAgentEvent: (id, key, seq) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/events/${encodeURIComponent(seq)}/redaction`, {}, 'design-systems'),
+    renameAgent: (id, key, input) => request("POST", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/name`, input, 'design-systems'),
+    agentSnapshot: (id, key) => request("GET", `/${encodeURIComponent(id)}/agents/${encodeURIComponent(key)}/snapshot`, undefined, 'design-systems'),
+    hostSettings: () => request("GET", "/host-settings", undefined, 'admin'),
+    updateHostSettings: (input) => request("PATCH", "/host-settings", input, 'admin'),
     streamEvents: (id, { after = 0, limit } = {}) => request("GET", `/${encodeURIComponent(id)}/stream?after=${encodeURIComponent(after)}${limit === undefined ? "" : `&limit=${encodeURIComponent(limit)}`}`, undefined, 'design-systems'),
     streamSenders: (id) => request("GET", `/${encodeURIComponent(id)}/stream/senders`, undefined, 'design-systems'),
     createStreamSender: (id, input) => request("POST", `/${encodeURIComponent(id)}/stream/senders`, input, 'design-systems'),
@@ -426,13 +430,45 @@ async function applySnapshot(root, snapshot, previous, provider, replace = false
   return { ...snapshot, conflicts: [], applied: true };
 }
 
-const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-status", "agent-events", "agent-append", "agent-redact", "stream-senders", "stream-add", "stream-remove", "stream-events"];
+const SYSTEM_AGENT_COMMANDS = ["agent-list", "agent-create", "agent-delete", "agent-rename", "agent-status", "agent-snapshot", "agent-events", "agent-append", "agent-redact", "stream-senders", "stream-add", "stream-remove", "stream-events"];
+// The host-wide settings that govern every system agent. The host's settings
+// answer also holds other settings and a secret's state; only these leave it.
+export const AGENT_SETTINGS = ["agentSoul", "agentModel", "agentWakeMinSeconds", "agentWakeMaxSeconds"];
+const AGENT_SETTINGS_COMMANDS = ["agent-settings", "agent-settings-update"];
+
+function agentSettingsView(answer) {
+  const settings = Object.fromEntries(AGENT_SETTINGS.filter(name => answer.settings && Object.hasOwn(answer.settings, name)).map(name => {
+    const { value = null, default: fallback = null, effective = null } = answer.settings[name] || {};
+    return [name, { value, default: fallback, effective }];
+  }));
+  if (!Object.keys(settings).length) throw new Error("This host does not offer agent settings; it may need an update.");
+  return { apiVersion: answer.apiVersion, revision: answer.revision, updatedAt: answer.updatedAt ?? null, settings };
+}
+
+/** Read or change the agent settings. A change names only the fields it sets
+ * and carries the revision just read, so a change made in the meantime is
+ * refused rather than overwritten; the caller runs it again. */
+async function agentSettingsRequest(command, host, { settings = {} } = {}) {
+  try {
+    if (command === "agent-settings") return agentSettingsView(await host.hostSettings());
+    if (!Object.keys(settings).length || Object.keys(settings).some(name => !AGENT_SETTINGS.includes(name))) throw new Error("Name at least one agent setting to change.");
+    const current = await host.hostSettings();
+    if (!Number.isSafeInteger(current.revision)) throw new Error("The host returned no settings revision.");
+    return agentSettingsView(await host.updateHostSettings({ expectedRevision: current.revision, settings }));
+  } catch (error) {
+    if (error.status === 409) throw Object.assign(new Error("The agent settings changed in the meantime; nothing was saved. Run the command again."), { status: 409 });
+    if (error.status === 404 && error.details?.error === "Route not found") throw Object.assign(new Error("This host does not offer agent settings; it may need an update."), { status: 404 });
+    throw error;
+  }
+}
 
 /** The system agent routes. A system has several agents, each found by its
  * key, and one event stream with its senders. An agent's log is read whole,
  * following hasMore with an advancing cursor; the stream is read a page at a
  * time. The host's own sentence says what a 404 means. */
-async function systemAgentRequest(command, host, system, { key = "main", name, kind, after = 0, limit, event, seq } = {}) {
+async function systemAgentRequest(command, host, system, { key, name, kind, after = 0, limit, event, seq } = {}) {
+  // A system can have several agents, so no agent is assumed.
+  if (command.startsWith("agent-") && command !== "agent-list" && !key) throw new Error("Name the agent with --agent KEY; run timds agent list to see the system's agents.");
   try {
     if (command === "stream-senders") return await host.streamSenders(system);
     if (command === "stream-add") return await host.createStreamSender(system, { key, kind });
@@ -445,7 +481,13 @@ async function systemAgentRequest(command, host, system, { key = "main", name, k
     if (command === "agent-list") return await host.agents(system);
     if (command === "agent-create") return await host.createAgent(system, { key, name });
     if (command === "agent-delete") return await host.deleteAgent(system, key);
+    if (command === "agent-rename") return await host.renameAgent(system, key, { name });
     if (command === "agent-status") return await host.agentStatus(system, key);
+    if (command === "agent-snapshot") {
+      const snapshot = await host.agentSnapshot(system, key);
+      if (!snapshot.files || typeof snapshot.files !== "object" || Array.isArray(snapshot.files) || Object.values(snapshot.files).some(text => typeof text !== "string")) throw new Error("The host returned no snapshot files.");
+      return snapshot;
+    }
     if (command === "agent-append") return await host.appendAgentEvent(system, key, event);
     if (command === "agent-redact") return await host.redactAgentEvent(system, key, seq);
     let page = await host.agentEvents(system, key, { after, limit });
@@ -465,7 +507,7 @@ async function systemAgentRequest(command, host, system, { key = "main", name, k
     const missing = error.details?.error;
     const message = missing === "Agent not found" ? `This design system has no agent "${key}"; run timds agent list to see its agents.`
       : missing === "System agents are not enabled on this host" ? "The system agent is not enabled on this host."
-      : missing === "Route not found" ? `This host does not offer ${command.startsWith("stream-") ? "the system event stream" : "system agents"}; it may need an update.` : null;
+      : missing === "Route not found" ? `This host does not offer ${command.startsWith("stream-") ? "the system event stream" : command === "agent-rename" ? "agent renaming" : command === "agent-snapshot" ? "agent snapshots" : "system agents"}; it may need an update.` : null;
     if (!message) throw error;
     const mapped = new Error(message);
     mapped.status = 404;
@@ -508,14 +550,15 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   const manifest = await readJson(path.join(selected, "timds.json"));
   // Empty start/join destinations and identity lookups have no selected
   // workspace. Every operation on an existing workspace shares the CLI guard.
-  if (manifest && !["whoami", "systems", "principals"].includes(command)) await assertBinaryInstallation(selected);
+  if (manifest && !["whoami", "systems", "principals", ...AGENT_SETTINGS_COMMANDS].includes(command)) await assertBinaryInstallation(selected);
   const state = await readJson(path.join(selected, SESSION_FILE));
   const configured = destination
     ? normalizeProvider(state?.provider || manifest?.provider)
     : await workspaceProvider(selected);
   const pending = command === "start" ? await readJson(path.join(selected, PENDING_START_FILE)) : null;
   // whoami and systems read an identity and its catalog, not a workspace: they answer for any signed-in host.
-  const identityOnly = ["whoami", "systems"].includes(command);
+  // The agent settings are the host's own, so they need no design system either.
+  const identityOnly = ["whoami", "systems", ...AGENT_SETTINGS_COMMANDS].includes(command);
   // A command that acts on a design system named by --system-id (or by the
   // enclosing hosted workspace) is run from anywhere, the way the hosted
   // skill does before a workspace exists, so it falls back to the saved
@@ -554,6 +597,7 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   if (command === "whoami") return { ...await host.me(), portal: provider.url };
   // Every design system this principal can see, so an agent can move between them.
   if (command === "systems") return { ...await host.systems(), portal: provider.url };
+  if (AGENT_SETTINGS_COMMANDS.includes(command)) return agentSettingsRequest(command, host, agent);
   if (SYSTEM_AGENT_COMMANDS.includes(command)) {
     if (!selectedSystem) throw new Error("Provide --system-id or run inside a hosted design system");
     return systemAgentRequest(command, host, selectedSystem, agent);
