@@ -530,7 +530,8 @@ Feed and sever run outside hosted sessions. A severed hosted system
 additionally needs its host catalog lineage updated before publication;
 `sever` does not change the host catalog.
 
-Humans direct work, inspect status/history, publish and roll back. The agent
+Humans direct work and inspect status/history; whoever holds the publisher's
+right, a person or an agent, publishes and rolls back. The agent
 follows the installed hosted skill through the CLI: start or join a session,
 edit, check, and submit with `--note INTENT`. In a shared session it first
 reads `active-work`, claims paths, and shares work in progress with `update`.

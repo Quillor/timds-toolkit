@@ -99,14 +99,16 @@ host API. Existing manifests without a provider keep their git submission
 behavior. Hosted commands without a configured or saved host fail with the
 sign-in command and `--portal-url` remedy; they never fall back to git.
 
-Humans direct work and use five verbs: `login`, `status`, `history`, `publish`,
-and `rollback`. Agents write with the CLI commands below, which the hosted
-skill (`timds skills install`) teaches them. The MCP tools `timds_start`,
+Humans direct work and use `login`, `status` and `history`. Agents write with
+the CLI commands below, which the hosted skill (`timds skills install`)
+teaches them. `publish` and `rollback` belong to whoever holds the publisher's
+right on the system, a person or an agent; the hosted skill tells an agent
+to publish when taking the change live is part of its work. The MCP tools `timds_start`,
 `timds_pull`, `timds_submit`, `timds_update`, `timds_sessions_close`,
 `timds_claim`, `timds_active_work`, `timds_join`, `timds_whoami`,
 `timds_systems`, `timds_principals`, and `timds_draft_create|list|close` expose the same
 operations for hosts and MCP clients, beside `timds_status`,
-`timds_history`, and `timds_publish` for the human verbs.
+`timds_history`, and `timds_publish`.
 
 `timds auth login` (also `timds login`) selects `--portal-url` first, then the
 nearest workspace's host (its open session's, else `timds.json` `provider.url`),
@@ -150,8 +152,11 @@ refreshed. Other authentication or permission failures remain errors.
 timds login --portal-url https://YOUR-HOST
 timds status
 timds history
-timds publish --dry-run
-timds publish --yes
+
+# Publisher's right (a person or an agent)
+timds publish --submission SUBMISSION_ID --dry-run
+timds publish --submission SUBMISSION_ID --yes  # add --no-wait to return on acceptance
+timds publication show PUBLICATION_ID
 timds rollback 2026.12.01-1 --dry-run
 timds rollback 2026.12.01-1 --yes
 
@@ -249,11 +254,28 @@ answer. A host with the feature off
 answers as it does for `agent`, and one without the stream routes "This host
 does not offer the system event stream; it may need an update."
 
-Publication waits for the host's final result, including automatic retries
-while session cleanup is `closing`. A cleanup error records the latest attempt
-and does not end polling early. The wait is bounded to 30 minutes; if cleanup
-remains pending, the CLI reports that the publication committed and gives the
-same-submission command to resume waiting without creating another publication.
+Publication waits up to 30 minutes for the host's final result, including
+automatic retries while session cleanup is `closing`. A cleanup error records
+the latest attempt. When the wait times out, the CLI prints the read-only
+`publication show` command for that publication and host. If cleanup is
+pending, it also reports that the publication has committed.
+
+As soon as the host accepts a publication, `publish` prints
+`Publication ID: STATUS (submission ID)` and the read-only
+`publication show` command that checks it (on standard error with `--json`,
+so standard output stays one JSON document). `--no-wait` returns there with
+exit status 0 and does not poll; with `--json` it prints the host's
+publication plus `submissionId` and `apiVersion`. It refuses `--wait-site`
+and `--dry-run`, and it marks the local session closed only when the host
+already answered `published`. `timds publication show PUBLICATION_ID
+[--portal-url URL] [--json]` makes one read of
+`GET /api/timds/publications/{id}` and prints the status, stage and
+whichever of submission, version, error, public root, source and source
+commit the answer carries, plus the site follow command when it names both a
+source and a commit. It needs no session folder, writes nothing, starts
+nothing and retries nothing; it exits 0 whenever the read succeeds, whatever
+the status. Running `publish` again is not a check: it repeats the preflight
+and, after a failure, queues the publication again.
 
 `start` requires an empty agent workspace and materializes plain files without
 a `.git` directory. Interrupted starts retain their idempotency key under
@@ -359,7 +381,11 @@ request. `publish` selects the latest submission unless `--submission` is
 provided, rechecks current main and the publisher grant, and requires
 confirmation (`--yes` for automation). `--dry-run` reports conflicts and
 checks without publishing. `rollback VERSION` also requires a publisher
-and confirmation. Humans can do all of this in Studio. Successful publication
+and confirmation. To undo a particular release, pass
+`--expected-current-version-id UUID` using `result.publication.version_id`
+from its publication receipt. The host checks that the release is still live
+when it moves the public pointer. A newer release stops the rollback.
+Humans can do all of this in Studio. Successful publication
 closes the session. Set `TIMDS_PORTAL_URL` to start `timds mcp` in an empty
 agent workspace; the tools share this CLI implementation.
 
@@ -663,7 +689,7 @@ host, then the selected saved login. Pass both `--source-id` and
 timds site show --source-id UUID --json
 timds site show --wait
 timds site show --source-id UUID --wait --commit SHA --timeout-seconds 600
-timds publish --yes --wait-site
+timds publish --submission SUBMISSION_ID --yes --wait-site
 timds site retry --source-id UUID
 ```
 
@@ -748,7 +774,7 @@ and `X-TimDS-API-Version: 1`:
 | GET/POST | `/api/timds/design-systems/:id/drafts` | List, or create `{name,from,idempotencyKey?}` |
 | GET | `/api/timds/design-systems/:id/drafts/:name/snapshot` | Authenticated draft source |
 | POST | `/api/timds/design-systems/:id/drafts/:name/close` | Close draft and live resources |
-| POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?}` |
+| POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?,expectedCurrentVersionId?}` |
 | GET/POST | `/api/timds/design-systems/:id/agents` | List the system's agents, or create `{key,name}` |
 | POST | `/api/timds/design-systems/:id/agents/:key/deletion` | `{apiVersion:1}`; delete the agent and erase its log |
 | GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, open asks, next wake |

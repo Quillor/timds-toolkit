@@ -11,6 +11,12 @@ export function isBinaryRuntime() {
   return Boolean(process.env.TIMDS_BINARY_EXECUTABLE && process.env.TIMDS_RUNTIME_ROOT &&
     process.env.TIMDS_RUNTIME_PACKAGE === packageRoot);
 }
+/** A hosted follow-up the caller can run without a globally installed npm CLI. */
+export function hostedCliCommand() {
+  if (isBinaryRuntime()) return 'timds-cli';
+  if (process.env.npm_lifecycle_event === 'timds') return 'npm run timds --';
+  return 'npx --yes @dtconcepts/timds@latest';
+}
 /** CLI re-entry must never be mistaken for a JavaScript interpreter. */
 export function cliCommand(args = []) {
   return isBinaryRuntime()

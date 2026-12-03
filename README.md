@@ -1360,11 +1360,12 @@ non-interactive alternative. `timds auth status` and `timds auth logout`
 select the same host.
 
 **Hosted sessions.** A `provider` of `{ "kind": "hosted", "url": "..." }` in
-`timds.json` selects the host API instead of Git. Humans use `login`,
-`status`, `history`, `publish` and `rollback`, or Studio; agents write with
+`timds.json` selects the host API instead of Git. Humans direct the work and
+use `login`, `status` and `history`, or Studio; agents write with
 `start`, `join`, `pull`, `update`, `submit`, `claim`, `active-work`,
 `whoami`, `systems`, `principals`, `draft create|list|close` and
-`sessions close`:
+`sessions close`. `publish` and `rollback` are for whoever holds the
+publisher's right on the system, a person or an agent:
 
 ```sh
 npx --yes @dtconcepts/timds@latest auth login --portal-url https://YOUR-HOST
@@ -1413,7 +1414,10 @@ hot module replacement in hosted live previews.
 submission (or `--submission`) after rechecking current main and the
 publisher grant, and requires confirmation (`--yes`; `--dry-run` reports
 conflicts and checks without publishing); `timds rollback VERSION` also
-requires a publisher and confirmation. A TimDS host publishes submissions
+requires a publisher and confirmation. Hosted `publish` prints the
+publication id once the host accepts it; `--no-wait` returns then instead
+of waiting, and `timds publication show PUBLICATION_ID` reads that
+publication's state later without changing anything. A TimDS host publishes submissions
 only: a session's submitted change, from Studio or with `timds publish`
 against the host. In a Git checkout, `timds publish` builds and checks,
 pushes `artifact.publishRef`, and asks the legacy portal to promote that

@@ -6,10 +6,10 @@ import ignore from "ignore";
 import { cleanPortalUrl, resolveAccessToken, savedPortalUrl } from "./auth.mjs";
 import { readUnreleasedNotes } from "./changelog.mjs";
 import { assertBinaryInstallation } from "./binary-installation.mjs";
-import { isBinaryRuntime } from "./executable.mjs";
+import { hostedCliCommand } from "./executable.mjs";
 import { isLineagePath } from "./offshoot-contract.mjs";
 import { findWorkspaceSite } from "./workspace-site.mjs";
-import { reportPublishedSite, runSiteCommand, siteFollowCommand } from "./hosted-site.mjs";
+import { isPublicationId, publicationCheckCommand, reportPublishedSite, runSiteCommand, siteFollowCommand } from "./hosted-site.mjs";
 
 export const HOST_API_VERSION = 1;
 export const SESSION_FILE = ".timds/session.json";
@@ -473,8 +473,29 @@ async function systemAgentRequest(command, host, system, { key = "main", name, k
   }
 }
 
+function authenticatedHost(url, { token, credentialsPath, fetchImpl }) {
+  return createHostProvider({
+    url,
+    fetchImpl,
+    resolveToken: options => resolveAccessToken(url, { token, credentialsPath, fetchImpl, ...options }),
+  });
+}
+
 /** The same implementation is called by the CLI and the editing MCP server. */
-export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, kitApprovalId, yes = false, confirm, onSummary, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit, agent = {} } = {}) {
+export async function runHostedCommand(command, { root = process.cwd(), fixedRoot = false, systemId, sourceId, note, on, patterns, draft, name, from = "main", version, expectedCurrentVersionId, sessionId, principalId, portalUrl, token, fetchImpl, credentialsPath, dryRun = false, resolve = [], idempotencyKey, submission, kitApprovalId, yes = false, noWait = false, publicationId, confirm, onSummary, onAccepted, onPublished, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), pollIntervalMs = 2000, timeoutMs = 30 * 60_000, staleRetries = 1, reportSite = false, waitSite = false, siteTimeoutMs, siteCommit, agent = {} } = {}) {
+  if (command === "publication-show") {
+    if (!isPublicationId(publicationId)) throw new Error("publication show requires a valid publication ID");
+    const url = portalUrl || process.env.TIMDS_PORTAL_URL || (await workspaceProvider(root))?.url || await savedPortalUrl({ credentialsPath });
+    if (!url) throw new Error(NO_HOST);
+    const portal = cleanPortalUrl(url);
+    const host = authenticatedHost(portal, { token, credentialsPath, fetchImpl });
+    const answer = await host.publication(publicationId);
+    const publication = answer.publication || answer;
+    if (publication.id !== publicationId) throw new Error("TimDS host returned a different publication ID than requested");
+    const commit = publication.sourceCommit ?? publication.result?.sourceCommit;
+    const source = publication.sourceId ?? publication.result?.sourceId;
+    return { ...publication, apiVersion: HOST_API_VERSION, siteFollowCommand: siteFollowCommand(hostedCliCommand(), source, portal, commit) ?? undefined };
+  }
   if (command === "join") {
     // A link's origin selects the host only when nothing explicit does.
     const reference = sessionReference(sessionId);
@@ -510,8 +531,7 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   if (!url || !identityOnly && !explicitTarget && configured && configured.kind !== "hosted") throw new Error(NO_HOST);
   const provider = normalizeProvider({ kind: "hosted", url });
   if (!identityOnly && !explicitSite && state && state.provider.url !== provider.url) throw new Error("Session belongs to a different TimDS host");
-  const host = createHostProvider({ url: provider.url, token,
-    resolveToken: options => resolveAccessToken(provider.url, { token, credentialsPath, fetchImpl, ...options }), fetchImpl });
+  const host = authenticatedHost(provider.url, { token, credentialsPath, fetchImpl });
   const selectedSystem = systemId || state?.session?.systemId || state?.session?.sourceId || manifest?.systemId;
   if (siteCommand) {
     return runSiteCommand(command, host, {
@@ -521,11 +541,14 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
   }
   if (command === "rollback") {
     if (!selectedSystem || !version) throw new Error("rollback requires VERSION and a design system (--system-id)");
-    const summary = await host.rollback(selectedSystem, { version, dryRun: true });
+    const summary = await host.rollback(selectedSystem, { version, dryRun: true, expectedCurrentVersionId });
+    if (expectedCurrentVersionId !== undefined && summary.currentVersionId !== expectedCurrentVersionId) {
+      throw new Error("The host did not confirm the expected current release. Check which release is live before rolling back.");
+    }
     onSummary?.(summary);
     if (dryRun) return summary;
     if (!yes && !(confirm && await confirm(summary))) throw new Error("Rollback cancelled; review --dry-run and pass --yes to confirm");
-    return host.rollback(selectedSystem, { version });
+    return host.rollback(selectedSystem, { version, expectedCurrentVersionId: summary.currentVersionId });
   }
   // The identity a session owner needs before inviting this caller.
   if (command === "whoami") return { ...await host.me(), portal: provider.url };
@@ -572,19 +595,27 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
     if (!yes && !(confirm && await confirm(summary))) throw new Error('Publication cancelled; use --yes after reviewing the submission to publish without a prompt.');
     const response = await host.publish(selectedSubmission, { dryRun: false, ...kit });
     let publication = response.publication || response;
+    const publicationId = publication.id;
+    const checkCommand = publicationCheckCommand(hostedCliCommand(), publicationId, provider.url);
+    // The id comes out before any waiting, so a caller cut off later still has it.
+    onAccepted?.({ ...publication, submissionId: publication.submissionId ?? selectedSubmission, checkCommand });
+    if (noWait) {
+      if (publication.status === 'published' && state && summary.sessionId === state.session.id) await writeState(selected, { ...state, session: { ...state.session, status: 'closed' } });
+      return { ...publication, submissionId: publication.submissionId ?? selectedSubmission, apiVersion: HOST_API_VERSION };
+    }
     const deadline = Date.now() + timeoutMs;
     let pollsRemaining = Math.max(1, Math.ceil(timeoutMs / Math.max(1, pollIntervalMs)));
     while (!['published', 'failed', 'superseded'].includes(publication.status)) {
-      if (!publication.id) throw new Error('TimDS host did not return a publication identity');
       if (Date.now() >= deadline || pollsRemaining-- <= 0) {
         const pending = publication.status === 'closing'
           ? `is committed; session cleanup ${publication.error ? `failed on its latest attempt: ${publication.error}; cleanup is still pending` : 'is still pending'}`
           : 'is still running';
-        throw new Error(`Publication ${publication.id} ${pending}; retry timds publish --submission ${selectedSubmission} --yes to resume.`);
+        throw new Error(`Publication ${publicationId} ${pending}.\nCheck: ${checkCommand}`);
       }
       await wait(pollIntervalMs);
-      const polled = await host.publication(publication.id);
+      const polled = await host.publication(publicationId);
       publication = polled.publication || polled;
+      if (publication.id !== publicationId) throw new Error('TimDS host returned a different publication ID');
     }
     if (publication.status !== 'published') throw new Error(publication.error || 'TimDS publication failed; update the session or retry the submission.');
     if (state && summary.sessionId === state.session.id) await writeState(selected, { ...state, session: { ...state.session, status: 'closed' } });
@@ -592,7 +623,7 @@ export async function runHostedCommand(command, { root = process.cwd(), fixedRoo
     onPublished?.(result);
     if (!reportSite && !waitSite) return result;
     const report = await reportPublishedSite(host, publication, { waitSite, timeoutMs: siteTimeoutMs });
-    const follow = report.siteDeployment && siteFollowCommand(isBinaryRuntime() ? "timds-cli" : "timds", publication.sourceId ?? publication.result?.sourceId, provider.url, report.siteDeployment.sourceCommit);
+    const follow = report.siteDeployment && siteFollowCommand(hostedCliCommand(), publication.sourceId ?? publication.result?.sourceId, provider.url, report.siteDeployment.sourceCommit);
     return { ...result, ...report, ...(follow ? { siteFollowCommand: follow } : {}) };
   }
   if (command === "start") {

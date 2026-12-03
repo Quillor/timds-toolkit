@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +25,7 @@ const siteRoute = `/api/timds/sources/${sourceId}/site`;
 const sourceRoute = `/api/timds/design-systems/${sourceId}`;
 const publishRoute = `/api/timds/submissions/${submissionId}/publish`;
 const sessionRoute = `/api/timds/sessions/${sessionId}`;
+const publicationRoute = `/api/timds/publications/${publicationId}`;
 const publicRoot = "https://example.test/design-system/";
 const liveUrl = "https://live.example.test/";
 const site = {
@@ -80,7 +81,7 @@ async function fixture(t, route, { workspace = true } = {}) {
       return { code: error.code, stdout: error.stdout, stderr: error.stderr };
     }
   };
-  return { portal, root, state, session, run, requests };
+  return { portal, root, state, session, run, requests, env };
 }
 
 test("hosted site CLI discovers the live preview and reads session diagnostics", async t => {
@@ -240,19 +241,51 @@ test("site show honors an explicit source and host from another host's session",
   assert.equal(local.requests.length, 0);
 });
 
+test("publication show can read by ID independently of the enclosing workspace", async t => {
+  let returnedId = publicationId;
+  const f = await fixture(t, request => {
+    if (request.url === publicationRoute) return { payload: { publication: { id: returnedId, status: "queued" } } };
+  });
+  // Even a workspace selected for a different binary release can supply the host.
+  await writeFile(path.join(f.root, ".timds", "installation.json"), JSON.stringify({
+    schemaVersion: 2, name: "@dtconcepts/timds", mode: "binary", version: "0.0.1", executable: "timds-cli",
+  }));
+  const current = await f.run("publication", "show", publicationId);
+  assert.equal(current.code, 0, current.stderr);
+  assert.ok(current.stdout.includes(`Publication ${publicationId}: queued`), current.stdout);
+
+  // An explicit host needs no workspace discovery or session metadata.
+  await writeFile(f.state, "unfinished JSON");
+  const args = ["publication", "show", publicationId, "--portal-url", f.portal, "--token", "publication_reader"];
+  const shown = await f.run(...args, "--json");
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.equal(JSON.parse(shown.stdout).id, publicationId);
+  assert.equal(f.requests.at(-1).authorization, "Bearer publication_reader");
+  returnedId = randomUUID();
+  const mismatched = await f.run(...args);
+  assert.notEqual(mismatched.code, 0);
+  assert.equal(mismatched.stdout, "");
+  assert.deepEqual(f.requests.map(request => [request.method, request.url]), Array(3).fill(["GET", publicationRoute]));
+});
+
 test("publish follows its release ID and preserves a successful publication on site failure", async t => {
   let currentSite = site;
   let stall = false;
   let siteUnavailable = false;
-  const f = await fixture(t, ({ url, body }) => {
+  let accepted = "published";
+  let acceptedId = publicationId;
+  const published = { id: publicationId, sourceId, submissionId, status: "published", stage: "close", error: null, result: {
+    publicRoot, version: "2026.11.17-1", publication: { version_id: publicationId },
+  } };
+  const f = await fixture(t, ({ url, body, method }) => {
     if (url === publishRoute && (body.preflight || body.dryRun)) return { payload: {
       preflight: { submissionId, sessionId, systemId, version: "2026.11.17-1" },
     } };
     if (url === publishRoute) return { status: 202, payload: {
-      publication: { id: publicationId, sourceId, status: "published", result: {
-        publicRoot, version: "2026.11.17-1", publication: { version_id: publicationId },
-      } },
+      publication: accepted === "published" ? published : { id: acceptedId, sourceId, submissionId, status: accepted, stage: "queued", error: null, result: null },
     } };
+    if (url === sessionRoute + "/status") return { payload: { session: f.session, submissions: [{ id: submissionId, status: "submitted" }] } };
+    if (url === publicationRoute && method === "GET") return { payload: { publication: { ...published, status: "failed", stage: "build", error: "Build failed: missing token color.brand", result: null } } };
     if (url === siteRoute) {
       if (stall) return { hang: true };
       if (siteUnavailable) return { status: 503, payload: { error: "Temporary site read failure" } };
@@ -269,8 +302,14 @@ test("publish follows its release ID and preserves a successful publication on s
   const pending = await f.run("publish", "--submission", submissionId, "--yes");
   assert.equal(pending.code, 0, pending.stderr);
   assert.match(pending.stdout, /Published: https:\/\/example\.test/);
+  // The id is printed as soon as the host accepts, before the published line.
+  const acceptedLine = pending.stdout.indexOf(`Publication ${publicationId}: published (submission ${submissionId})`);
+  assert.ok(acceptedLine >= 0 && acceptedLine < pending.stdout.indexOf("Published:"), pending.stdout);
+  const npx = "npx --yes @dtconcepts/timds@latest";
+  const checkArgs = `publication show ${publicationId} --portal-url '${f.portal}'`;
+  assert.ok(pending.stdout.includes(`Check: ${npx} ${checkArgs}`), pending.stdout);
   assert.match(pending.stdout, new RegExp(`Site deployment ${newCommit}: pending`));
-  assert.match(pending.stdout, new RegExp(`Follow: timds site show .*--wait --commit ${newCommit}`));
+  assert.ok(pending.stdout.includes(`Follow: ${npx} site show --source-id ${sourceId} --portal-url '${f.portal}' --wait --commit ${newCommit}`), pending.stdout);
   currentSite = failedSite;
   const failed = await f.run("publish", "--submission", submissionId, "--yes", "--wait-site", "--json");
   assert.equal(failed.code, 1);
@@ -295,10 +334,94 @@ test("publish follows its release ID and preserves a successful publication on s
   assert.equal(unavailableReport.siteDeployment.sourceCommit, newCommit);
   assert.match(unavailableReport.siteFollowCommand, new RegExp(`--wait --commit ${newCommit}$`));
 
+  // --no-wait returns after the accept, leaves a queued session open, and
+  // publication show reads the state later without writing anything.
+  assert.match((await f.run("publish", "--submission", submissionId, "--yes", "--no-wait", "--wait-site")).stderr, /--no-wait returns before the site deploys/);
+  assert.match((await f.run("publish", "--submission", submissionId, "--no-wait", "--dry-run")).stderr, /--no-wait requires a publication/);
+  await writeFile(f.state, JSON.stringify({ apiVersion: 1, session: f.session, provider: { kind: "hosted", url: f.portal }, files: [] }));
+  accepted = "queued";
+  const before = f.requests.length;
+  const started = await f.run("publish", "--yes", "--no-wait");
+  assert.equal(started.code, 0, started.stderr);
+  assert.ok(started.stdout.trim().endsWith(`Publication ${publicationId}: queued (submission ${submissionId})\nCheck: ${npx} ${checkArgs}`), started.stdout);
+  assert.equal(JSON.parse(await readFile(f.state, "utf8")).session.status, "open");
+  assert.ok(f.requests.slice(before).every(request => request.url !== publicationRoute && request.url !== siteRoute), "no polling");
+  const startedJson = await f.run("publish", "--yes", "--no-wait", "--json");
+  assert.equal(startedJson.code, 0, startedJson.stderr);
+  assert.ok(startedJson.stderr.includes(`Check: ${npx} ${checkArgs}`), startedJson.stderr);
+  assert.deepEqual(JSON.parse(startedJson.stdout), { id: publicationId, sourceId, submissionId, status: "queued", stage: "queued", error: null, result: null, apiVersion: 1 });
+  const read = before => f.requests.slice(before).map(request => `${request.method} ${request.url}`);
+  const shown = await f.run("publication", "show", publicationId, "--portal-url", f.portal);
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.equal(shown.stdout.trim(), [`Publication ${publicationId}: failed (build)`, `Submission: ${submissionId}`,
+    "Error: Build failed: missing token color.brand", `Source: ${sourceId}`].join("\n"));
+  const reads = f.requests.length;
+  const shownJson = await f.run("publication", "show", publicationId, "--json");
+  assert.equal(shownJson.code, 0, shownJson.stderr);
+  assert.equal(JSON.parse(shownJson.stdout).error, "Build failed: missing token color.brand");
+  assert.deepEqual(read(reads), [`GET ${publicationRoute}`]);
+  assert.notEqual((await f.run("publication", "show", randomUUID(), "--portal-url", f.portal)).code, 0);
+
+  // An npm client can copy the printed command and run its pinned CLI.
+  await writeFile(path.join(f.root, "package.json"), JSON.stringify({ scripts: { timds: "timds" } }));
+  await mkdir(path.join(f.root, "node_modules", ".bin"), { recursive: true });
+  await symlink(cli, path.join(f.root, "node_modules", ".bin", "timds"));
+  const npmOptions = { cwd: f.root, env: f.env };
+  const viaScript = await exec("npm", ["run", "--silent", "timds", "--", "publish", "--yes", "--no-wait"], npmOptions);
+  const check = viaScript.stdout.split("\n").find(line => line.startsWith("Check: "))?.slice("Check: ".length);
+  assert.equal(check, `npm run timds -- ${checkArgs}`);
+  const checked = await exec("sh", ["-c", check], npmOptions);
+  assert.ok(checked.stdout.includes(`Publication ${publicationId}: failed (build)`), checked.stdout);
+
+  acceptedId = "two words";
+  const malformed = await f.run("publish", "--yes", "--no-wait");
+  assert.notEqual(malformed.code, 0);
+  assert.doesNotMatch(malformed.stdout, /Check:/);
+
+  accepted = "published";
   stall = true;
   const timeout = await f.run("publish", "--submission", submissionId, "--yes", "--wait-site", "--timeout-seconds", "1", "--json");
   assert.equal(timeout.code, 1);
   const timeoutReport = JSON.parse(timeout.stdout);
   assert.equal(timeoutReport.siteDeployment.status, "timeout");
   assert.equal(timeoutReport.siteFollowCommand, undefined);
+});
+
+test("rollback only replaces the live release the publisher reviewed", async t => {
+  const targetLabel = "2026.11.16-1";
+  const targetId = randomUUID();
+  const newerId = randomUUID();
+  let currentVersionId = publicationId;
+  let publishDuringRollback = false;
+  const f = await fixture(t, ({ url, method, body }) => {
+    if (url !== `/api/timds/design-systems/${encodeURIComponent(systemId)}/rollback` || method !== "POST") return;
+    assert.equal(body.version, targetLabel);
+    if (body.expectedCurrentVersionId !== undefined && body.expectedCurrentVersionId !== currentVersionId) {
+      return { status: 409, payload: { error: "The current publication changed" } };
+    }
+    if (body.dryRun) {
+      const payload = { dryRun: true, versionId: targetId, currentVersionId };
+      if (publishDuringRollback) currentVersionId = newerId;
+      return { payload };
+    }
+    currentVersionId = targetId;
+    return { payload: { action: "rollback" } };
+  });
+  const args = ["rollback", targetLabel, "--expected-current-version-id", publicationId, "--yes"];
+  publishDuringRollback = true;
+  const raced = await f.run(...args);
+  assert.equal(raced.code, 1, raced.stdout);
+  assert.match(raced.stderr, /current publication changed/);
+  assert.equal(currentVersionId, newerId);
+  assert.deepEqual(f.requests.map(r => r.body.expectedCurrentVersionId), [publicationId, publicationId]);
+
+  const stale = await f.run(...args);
+  assert.equal(stale.code, 1);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests.at(-1).body.dryRun, true);
+  publishDuringRollback = false;
+  currentVersionId = publicationId;
+  const applied = await f.run(...args);
+  assert.equal(applied.code, 0, applied.stderr);
+  assert.equal(currentVersionId, targetId);
 });

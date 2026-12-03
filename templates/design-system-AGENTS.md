@@ -834,8 +834,9 @@ at the repository root has the detail.
   Feed and sever cannot run in a hosted session. Before publishing a severed
   hosted source, the host must also update its catalog lineage; local sever
   does not perform that operation.
-- Hosted sessions: humans direct work, inspect status/history, publish and
-  roll back. Follow the installed system-specific hosted skill and the Cloud
+- Hosted sessions: humans direct work and inspect status/history; whoever
+  holds the publisher's right, a person or an agent, publishes and rolls
+  back. Follow the installed system-specific hosted skill and the Cloud
   reference linked above. The agent runs the CLI to start or join a session,
   edits, checks, and sends `submit --note INTENT`. In a shared session it
   first reads `active-work`, claims paths with `claim --on GLOB,... --note

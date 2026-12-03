@@ -71,7 +71,7 @@ import { isWorkspaceSitePath, workspaceSitePath, workspaceSiteSkillFolders } fro
 import { publicStampUrl, publishArtifactRef, publishRelease } from "./publish.mjs";
 import { findHostedRoot, normalizeProvider, runHostedCommand, sessionReference, workspaceProvider } from "./hosted.mjs";
 import { previewAddress, previewLines, recordLocalPreview, workspacePreview } from "./preview-links.mjs";
-import { describeSessionDiagnostics, describeSite, SITE_USAGE, siteCommit, siteTimeoutMs, terminalText } from "./hosted-site.mjs";
+import { describePublication, describeSessionDiagnostics, describeSite, PUBLICATION_USAGE, SITE_USAGE, siteCommit, siteTimeoutMs, terminalText } from "./hosted-site.mjs";
 import { AGENT_USAGE, runSystemAgentCli } from "./hosted-agent.mjs";
 import { STREAM_USAGE, runSystemStreamCli } from "./hosted-stream.mjs";
 import { buildBundle, describeBundle, normalizeBundleConfig } from "./bundle.mjs";
@@ -1867,7 +1867,7 @@ function parseArguments(argv) {
     const rawName = separator < 0 ? argument : argument.slice(0, separator);
     const inlineValue = separator < 0 ? undefined : argument.slice(separator + 1);
     const name = ({ h: "help", m: "message", p: "port" })[rawName] || rawName.replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
-    if (["json", "apply", "binary", "autoRelease", "dryRun", "force", "global", "help", "install", "list", "ownRuntime", "dependencyPrs", "noBuild", "noOpen", "noBrowser", "oauth", "device", "noPr", "noPush", "plan", "prepare", "publish", "render", "requireCleanDist", "serve", "silent", "skipBuild", "skipPush", "standalone", "waitSite", "yes"].includes(name)) {
+    if (["json", "apply", "binary", "autoRelease", "dryRun", "force", "global", "help", "install", "list", "ownRuntime", "dependencyPrs", "noBuild", "noOpen", "noBrowser", "oauth", "device", "noPr", "noPush", "noWait", "plan", "prepare", "publish", "render", "requireCleanDist", "serve", "silent", "skipBuild", "skipPush", "standalone", "waitSite", "yes"].includes(name)) {
       options[name] = true;
       continue;
     }
@@ -2239,8 +2239,9 @@ ${SITE_USAGE}
   timds draft list [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds draft close NAME [--system-id ID] [--root PATH] [--portal-url URL] [--json]
   timds submit --note INTENT [--root PATH] [--portal-url URL] [--dry-run] [--json]
-  timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N]] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
-  timds rollback VERSION [--system-id ID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
+  timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N] | --no-wait] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
+${PUBLICATION_USAGE}
+  timds rollback VERSION [--system-id ID] [--expected-current-version-id UUID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
 ${AGENT_USAGE}
 ${STREAM_USAGE}
   timds extract --publish [--root PATH] [--skip-build] [--portal-url URL] [--source-commit SHA]
@@ -2262,7 +2263,10 @@ ${STREAM_USAGE}
   review their --dry-run first. --skip-build/--skip-push apply to Git publication.
   site show --wait follows a commit, polling every five seconds for up to 30
   minutes by default. Hosted publish reports the site separately; use
-  --wait-site to wait for its deployment. status gives the live site preview
+  --wait-site to wait for its deployment. Hosted publish prints the publication
+  id once the host accepts it; --no-wait returns then instead of waiting, and
+  publication show reads that publication's state without changing anything.
+  status gives the live site preview
   address, and diagnostics reads the session's dev output and last wake.
   Hosted init writes a source workspace; it does not create a hosted system.
   extract --publish uploads the derived layer, provenance and referenced assets;
@@ -2444,6 +2448,21 @@ export async function runCli(argv) {
     return result;
   }
   if (command === 'login') return runCli(['auth', 'login', ...rest]);
+  if (command === "publication") {
+    if (["help", "--help", "-h"].includes(rest[0])) return output(`Usage:\n${PUBLICATION_USAGE}`);
+    const { values, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: {
+      "portal-url": { type: "string" }, root: { type: "string" }, "credentials-path": { type: "string" }, token: { type: "string" },
+      json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    } });
+    if (values.help) return output(`Usage:\n${PUBLICATION_USAGE}`);
+    if (rest[0] !== "show" || positionals.length !== 1) throw new Error(`Usage:\n${PUBLICATION_USAGE}`);
+    const result = await runHostedCommand("publication-show", {
+      root: values.root, publicationId: positionals[0], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"], token: values.token,
+    });
+    if (values.json) output(JSON.stringify(result, null, 2));
+    else for (const line of describePublication(result)) output(line);
+    return result;
+  }
   if (command === "site") {
     if (["show", "retry"].includes(rest[0])) {
       const args = rest.slice(1);
@@ -2931,10 +2950,16 @@ export async function runCli(argv) {
   if (command === "publish") {
     if (options.timeoutSeconds !== undefined && !options.waitSite) throw new Error("--timeout-seconds requires --wait-site for publication.");
     if (options.waitSite && options.dryRun) throw new Error("--wait-site requires a publication; drop --dry-run.");
+    if (options.noWait && options.waitSite) throw new Error("--no-wait returns before the site deploys; drop --wait-site or --no-wait.");
+    if (options.noWait && options.dryRun) throw new Error("--no-wait requires a publication; drop --dry-run.");
     const hosted = options.submission || (await workspaceProvider(root))?.kind === 'hosted';
     if (options.kitApprovalId !== undefined && !hosted) throw new Error('--kit-approval-id requires a hosted publication.');
     if (hosted) {
       const result = await runHostedCommand('publish', { ...options, root, reportSite: true, siteTimeoutMs: siteTimeoutMs(options.timeoutSeconds),
+        onAccepted: publication => {
+          const line = terminalText(`Publication ${publication.id}: ${publication.status ?? "accepted"} (submission ${publication.submissionId})`) + `\nCheck: ${publication.checkCommand}\n`;
+          if (options.json) process.stderr.write(line); else output(line.trimEnd());
+        },
         onPublished: options.json ? undefined : publication => output(`Published: ${publication.result?.publicRoot || publication.id}`),
         onSummary: summary => {
           const line = `Submission ${summary.submissionId}: ${summary.systemId} ${summary.version}\nPreview: ${summary.previewUrl || 'not available'}\nChanges: ${typeof summary.diffSummary === 'string' ? summary.diffSummary : JSON.stringify(summary.diffSummary || [])}\n`;
@@ -2957,6 +2982,7 @@ export async function runCli(argv) {
       return result;
     }
     if (options.waitSite) throw new Error("--wait-site applies to hosted publications.");
+    if (options.noWait) throw new Error("--no-wait applies to hosted publications.");
     const workspace = options.skipBuild ? await loadWorkspace(root) : await checkWorkspace(root);
     // The ref push already stamped this exact build; promotion reuses that stamp.
     const stamp = options.skipPush ? undefined : await publishArtifactRef(workspace);

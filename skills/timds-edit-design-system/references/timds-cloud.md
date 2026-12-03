@@ -7,8 +7,10 @@ flow in `SKILL.md` stays the default.
 
 ## Hosted sessions
 
-Agents are the only writers. Humans direct work and use login, status,
-history, publish and rollback in the CLI or Studio. Drive hosted sessions with
+Agents are the only writers. Humans direct work and use login, status and
+history in the CLI or Studio. Whoever holds the publisher's right on the
+system, a person or an agent, publishes and rolls back, in Studio or with
+the CLI. Drive hosted sessions with
 the TimDS CLI only. Inside a Design System repository run it as
 `npm run timds -- <command>`. A hosted workspace, or any folder without that
 npm script, runs `npx --yes @dtconcepts/timds@latest <command>` (or a global
@@ -96,8 +98,9 @@ to attach. `timds whoami` gives the caller's own principal id and
 `timds principals` lists who can be invited. `timds sessions close` closes the
 workspace's session, only when the human asks. Return the `Preview:`
 addresses `timds submit` prints, which open the frozen submission on the
-pages the session changed, with the work receipt. When publication is
-requested, run dry-run, review it, then publish with explicit confirmation.
+pages the session changed, with the work receipt. When taking the change live
+is part of the assignment, use that receipt's `--submission ID` for both the
+dry run and the confirmed publish. Follow the system's hosted skill.
 Never put access tokens in source or session metadata.
 
 ## Publish media to the host
