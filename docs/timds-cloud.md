@@ -99,14 +99,16 @@ host API. Existing manifests without a provider keep their git submission
 behavior. Hosted commands without a configured or saved host fail with the
 sign-in command and `--portal-url` remedy; they never fall back to git.
 
-Humans direct work and use five verbs: `login`, `status`, `history`, `publish`,
-and `rollback`. Agents write with the CLI commands below, which the hosted
-skill (`timds skills install`) teaches them. The MCP tools `timds_start`,
+Humans direct work and use `login`, `status` and `history`. Agents write with
+the CLI commands below, which the hosted skill (`timds skills install`)
+teaches them. `publish` and `rollback` belong to whoever holds the publisher's
+right on the system, a person or an agent; the hosted skill tells an agent
+to publish when taking the change live is part of its work. The MCP tools `timds_start`,
 `timds_pull`, `timds_submit`, `timds_update`, `timds_sessions_close`,
 `timds_claim`, `timds_active_work`, `timds_join`, `timds_whoami`,
 `timds_systems`, `timds_principals`, and `timds_draft_create|list|close` expose the same
 operations for hosts and MCP clients, beside `timds_status`,
-`timds_history`, and `timds_publish` for the human verbs.
+`timds_history`, and `timds_publish`.
 
 `timds auth login` (also `timds login`) selects `--portal-url` first, then the
 nearest workspace's host (its open session's, else `timds.json` `provider.url`),
@@ -150,8 +152,12 @@ refreshed. Other authentication or permission failures remain errors.
 timds login --portal-url https://YOUR-HOST
 timds status
 timds history
+
+# Publisher's right (a person or an agent)
 timds publish --dry-run
 timds publish --yes
+timds publish --yes --no-wait
+timds publication show PUBLICATION_ID
 timds rollback 2026.12.01-1 --dry-run
 timds rollback 2026.12.01-1 --yes
 
@@ -254,6 +260,23 @@ while session cleanup is `closing`. A cleanup error records the latest attempt
 and does not end polling early. The wait is bounded to 30 minutes; if cleanup
 remains pending, the CLI reports that the publication committed and gives the
 same-submission command to resume waiting without creating another publication.
+
+As soon as the host accepts a publication, `publish` prints
+`Publication ID: STATUS (submission ID)` and the read-only
+`publication show` command that checks it (on standard error with `--json`,
+so standard output stays one JSON document). `--no-wait` returns there with
+exit status 0 and does not poll; with `--json` it prints the host's
+publication plus `submissionId` and `apiVersion`. It refuses `--wait-site`
+and `--dry-run`, and it marks the local session closed only when the host
+already answered `published`. `timds publication show PUBLICATION_ID
+[--portal-url URL] [--json]` makes one read of
+`GET /api/timds/publications/{id}` and prints the status, stage and
+whichever of submission, version, error, public root, source and source
+commit the answer carries, plus the site follow command when it names both a
+source and a commit. It needs no session folder, writes nothing, starts
+nothing and retries nothing; it exits 0 whenever the read succeeds, whatever
+the status. Running `publish` again is not a check: it repeats the preflight
+and, after a failure, queues the publication again.
 
 `start` requires an empty agent workspace and materializes plain files without
 a `.git` directory. Interrupted starts retain their idempotency key under

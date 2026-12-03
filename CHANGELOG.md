@@ -11,6 +11,22 @@
   `timds stream log` and `timds consumer scaffold emdash` now says what
   `--limit` and `--content-profile` do. Released entries since `0.1.491` have
   their version headings.
+- The hosted skill no longer tells agents that publishing is for people. Its
+  "Submit and publish" section describes `timds publish` and
+  `timds rollback` as ordinary steps for whoever holds the publisher's right,
+  a person or an agent: publish when taking the change live is part of the
+  work and `timds check` passes, otherwise stop after `timds submit`. The
+  "Never" list no longer names them. `design-ship`, the editing skill's
+  Cloud reference, the scaffolded `AGENTS.md` and `README.md`, the README and
+  `docs/timds-cloud.md` say the same.
+- Hosted `timds publish` prints the publication id and a check command as
+  soon as the host accepts the publication, before it waits (on standard
+  error with `--json`). `timds publish --yes --no-wait` returns at that point
+  without polling. `timds publication show PUBLICATION_ID [--portal-url URL]
+  [--json]` reads a publication's status, stage, version, error and public
+  root without writing or retrying anything. The hosted skill tells an agent
+  that should not wait to use the two, and not to rerun `timds publish` as a
+  check.
 
 ## 0.1.512
 

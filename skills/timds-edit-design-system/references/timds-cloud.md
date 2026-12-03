@@ -7,8 +7,10 @@ flow in `SKILL.md` stays the default.
 
 ## Hosted sessions
 
-Agents are the only writers. Humans direct work and use login, status,
-history, publish and rollback in the CLI or Studio. Drive hosted sessions with
+Agents are the only writers. Humans direct work and use login, status and
+history in the CLI or Studio. Whoever holds the publisher's right on the
+system, a person or an agent, publishes and rolls back, in Studio or with
+the CLI. Drive hosted sessions with
 the TimDS CLI only. Inside a Design System repository run it as
 `npm run timds -- <command>`. A hosted workspace, or any folder without that
 npm script, runs `npx --yes @dtconcepts/timds@latest <command>` (or a global

@@ -25,6 +25,7 @@ const siteRoute = `/api/timds/sources/${sourceId}/site`;
 const sourceRoute = `/api/timds/design-systems/${sourceId}`;
 const publishRoute = `/api/timds/submissions/${submissionId}/publish`;
 const sessionRoute = `/api/timds/sessions/${sessionId}`;
+const publicationRoute = `/api/timds/publications/${publicationId}`;
 const publicRoot = "https://example.test/design-system/";
 const liveUrl = "https://live.example.test/";
 const site = {
@@ -244,15 +245,19 @@ test("publish follows its release ID and preserves a successful publication on s
   let currentSite = site;
   let stall = false;
   let siteUnavailable = false;
-  const f = await fixture(t, ({ url, body }) => {
+  let accepted = "published";
+  const published = { id: publicationId, sourceId, submissionId, status: "published", stage: "close", error: null, result: {
+    publicRoot, version: "2026.11.17-1", publication: { version_id: publicationId },
+  } };
+  const f = await fixture(t, ({ url, body, method }) => {
     if (url === publishRoute && (body.preflight || body.dryRun)) return { payload: {
       preflight: { submissionId, sessionId, systemId, version: "2026.11.17-1" },
     } };
     if (url === publishRoute) return { status: 202, payload: {
-      publication: { id: publicationId, sourceId, status: "published", result: {
-        publicRoot, version: "2026.11.17-1", publication: { version_id: publicationId },
-      } },
+      publication: accepted === "published" ? published : { id: publicationId, sourceId, submissionId, status: accepted, stage: "queued", error: null, result: null },
     } };
+    if (url === sessionRoute + "/status") return { payload: { session: f.session, submissions: [{ id: submissionId, status: "submitted" }] } };
+    if (url === publicationRoute && method === "GET") return { payload: { publication: { ...published, status: "failed", stage: "build", error: "Build failed: missing token color.brand", result: null } } };
     if (url === siteRoute) {
       if (stall) return { hang: true };
       if (siteUnavailable) return { status: 503, payload: { error: "Temporary site read failure" } };
@@ -269,6 +274,10 @@ test("publish follows its release ID and preserves a successful publication on s
   const pending = await f.run("publish", "--submission", submissionId, "--yes");
   assert.equal(pending.code, 0, pending.stderr);
   assert.match(pending.stdout, /Published: https:\/\/example\.test/);
+  // The id is printed as soon as the host accepts, before the published line.
+  const acceptedLine = pending.stdout.indexOf(`Publication ${publicationId}: published (submission ${submissionId})`);
+  assert.ok(acceptedLine >= 0 && acceptedLine < pending.stdout.indexOf("Published:"), pending.stdout);
+  assert.match(pending.stdout, new RegExp(`Check: timds publication show ${publicationId} --portal-url '${f.portal}'`));
   assert.match(pending.stdout, new RegExp(`Site deployment ${newCommit}: pending`));
   assert.match(pending.stdout, new RegExp(`Follow: timds site show .*--wait --commit ${newCommit}`));
   currentSite = failedSite;
@@ -295,6 +304,34 @@ test("publish follows its release ID and preserves a successful publication on s
   assert.equal(unavailableReport.siteDeployment.sourceCommit, newCommit);
   assert.match(unavailableReport.siteFollowCommand, new RegExp(`--wait --commit ${newCommit}$`));
 
+  // --no-wait returns after the accept, leaves a queued session open, and
+  // publication show reads the state later without writing anything.
+  assert.match((await f.run("publish", "--submission", submissionId, "--yes", "--no-wait", "--wait-site")).stderr, /--no-wait returns before the site deploys/);
+  assert.match((await f.run("publish", "--submission", submissionId, "--no-wait", "--dry-run")).stderr, /--no-wait requires a publication/);
+  await writeFile(f.state, JSON.stringify({ apiVersion: 1, session: f.session, provider: { kind: "hosted", url: f.portal }, files: [] }));
+  accepted = "queued";
+  const before = f.requests.length;
+  const started = await f.run("publish", "--yes", "--no-wait");
+  assert.equal(started.code, 0, started.stderr);
+  assert.ok(started.stdout.trim().endsWith(`Publication ${publicationId}: queued (submission ${submissionId})\nCheck: timds publication show ${publicationId} --portal-url '${f.portal}'`), started.stdout);
+  assert.equal(JSON.parse(await readFile(f.state, "utf8")).session.status, "open");
+  assert.ok(f.requests.slice(before).every(request => request.url !== publicationRoute && request.url !== siteRoute), "no polling");
+  const startedJson = await f.run("publish", "--yes", "--no-wait", "--json");
+  assert.equal(startedJson.code, 0, startedJson.stderr);
+  assert.deepEqual(JSON.parse(startedJson.stdout), { id: publicationId, sourceId, submissionId, status: "queued", stage: "queued", error: null, result: null, apiVersion: 1 });
+  const read = before => f.requests.slice(before).map(request => `${request.method} ${request.url}`);
+  const shown = await f.run("publication", "show", publicationId, "--portal-url", f.portal);
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.equal(shown.stdout.trim(), [`Publication ${publicationId}: failed (build)`, `Submission: ${submissionId}`,
+    "Error: Build failed: missing token color.brand", `Source: ${sourceId}`].join("\n"));
+  const reads = f.requests.length;
+  const shownJson = await f.run("publication", "show", publicationId, "--json");
+  assert.equal(shownJson.code, 0, shownJson.stderr);
+  assert.equal(JSON.parse(shownJson.stdout).error, "Build failed: missing token color.brand");
+  assert.deepEqual(read(reads), [`GET ${publicationRoute}`]);
+  assert.notEqual((await f.run("publication", "show", randomUUID(), "--portal-url", f.portal)).code, 0);
+
+  accepted = "published";
   stall = true;
   const timeout = await f.run("publish", "--submission", submissionId, "--yes", "--wait-site", "--timeout-seconds", "1", "--json");
   assert.equal(timeout.code, 1);

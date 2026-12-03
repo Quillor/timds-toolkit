@@ -139,8 +139,9 @@ unless the person asking is authorized to and says so.
   It freezes a submission with a preview for review in Studio; there is no
   branch and no pull request. Report the submission id and every `Preview:`
   address it prints; they open on the pages the session changed.
-- On the path to production, an operator reviews the submission in Studio,
-  and a hosted system is published from Studio by someone with the right to.
+- On the path to production, a hosted system's submission is published, in
+  Studio or with `timds publish`, by whoever holds the publisher's right on
+  it, a person or an agent; the system's hosted skill says when.
   For a standalone system, publication to its public root follows the
   system's Automatic updates setting (on: published and verified; off: an
   operator publishes the candidate).

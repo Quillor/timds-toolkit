@@ -66,7 +66,10 @@ test("the hosted skill template is a CLI workflow with only the placeholders the
     "timds update --resolve",
     'timds submit --note "',
   ]) assert.ok(skill.includes(command), `skill names ${command}`);
-  assert.match(skill, /## Never, unless the designer explicitly asks[\s\S]*timds publish[\s\S]*timds rollback/);
+  assert.match(skill, /## Submit and publish[\s\S]*timds publish --yes[\s\S]*timds rollback VERSION [^\n]*--yes/);
+  const never = skill.split("## Never, unless the designer explicitly asks")[1];
+  assert.ok(never, "the skill keeps its Never list");
+  assert.doesNotMatch(never, /timds publish|timds rollback/, "publishing is an ordinary step, not a Never");
 });
 
 test("skills install writes the filled designer skills into every agent folder and records their digests", async (t) => {

@@ -162,10 +162,31 @@ export async function reportPublishedSite(host, publication, { waitSite, timeout
   }
 }
 
+const quotePortal = portal => "'" + portal.replaceAll("'", "'\\''") + "'";
+
 export function siteFollowCommand(cli, sourceId, portal, commit) {
   if (!siteUuid.test(sourceId ?? "") || !siteCommit.test(commit ?? "")) return null;
-  const quotedPortal = "'" + portal.replaceAll("'", "'\\''") + "'";
-  return `${cli} site show --source-id ${sourceId} --portal-url ${quotedPortal} --wait --commit ${commit}`;
+  return `${cli} site show --source-id ${sourceId} --portal-url ${quotePortal(portal)} --wait --commit ${commit}`;
+}
+
+export const PUBLICATION_USAGE = "  timds publication show PUBLICATION_ID [--portal-url URL] [--json]";
+
+/** The read-only command that reports a publication's state later. */
+export function publicationCheckCommand(cli, publicationId, portal) {
+  return `${cli} publication show ${publicationId} --portal-url ${quotePortal(portal)}`;
+}
+
+/** The fields of a host publication answer that are present, one per line. */
+export function describePublication(publication) {
+  const result = publication.result && typeof publication.result === "object" ? publication.result : {};
+  const lines = [`Publication ${publication.id}: ${publication.status ?? "unknown"}${publication.stage ? ` (${publication.stage})` : ""}`];
+  for (const [label, value] of [
+    ["Submission", publication.submissionId], ["Version", result.version], ["Error", publication.error],
+    ["Public root", result.publicRoot], ["Source", publication.sourceId ?? result.sourceId],
+    ["Source commit", publication.sourceCommit ?? result.sourceCommit],
+  ]) if (value !== undefined && value !== null && value !== "") lines.push(`${label}: ${value}`);
+  if (publication.siteFollowCommand) lines.push(`Follow: ${publication.siteFollowCommand}`);
+  return lines.map(terminalText);
 }
 
 export const terminalText = value => stripVTControlCharacters(String(value)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
