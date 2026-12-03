@@ -1384,12 +1384,11 @@ a private log. `timds agent list|create|delete|rename` manages them, and
 one agent's log and writes the owner's entries, the same as Studio's Agent
 tab. `--agent KEY` names the agent; without it a command acts on the system's
 only agent and stops, listing the keys, when the system has several.
-`--event-id UUID` makes a write safe to repeat: the same id with the same
-content is recorded once. `timds agent settings` reads and changes the
-host-wide agent settings (soul, model and wake bounds), which govern every
-agent of every design system on the host. The host allows these commands to its
-administrators today, checks what they send, and answers that the system
-agent is not enabled when its operator has it off.
+For a retry, pass the same `--agent KEY`, `--event-id UUID` and content
+to the same system and host. The agent records the event once. Host
+administrators can use `timds agent settings` to read or change the soul,
+model and wake bounds for every system agent. The model also applies to
+designer Requests, toolkit repairs and follower updates.
 
 **System event stream.** A hosted design system also has one private stream
 of events from outside: mail and web posts from other tools.

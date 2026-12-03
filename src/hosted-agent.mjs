@@ -16,7 +16,7 @@ export const AGENT_USAGE = `  timds agent list ${common}
   timds agent log [--after SEQ] [--limit N] ${one}
   timds agent note TEXT|--file PATH|--stdin [--event-id UUID] ${one}
   timds agent answer ASK_SEQ TEXT|--file PATH|--stdin [--event-id UUID] ${one}
-  timds agent charter [--file PATH|--stdin] [--event-id UUID] ${one}
+  timds agent charter [(--file PATH|--stdin) [--event-id UUID]] ${one}
   timds agent pause [--reason TEXT] [--event-id UUID] ${one}
   timds agent resume [--event-id UUID] ${one}
   timds agent redact SEQ [--yes] ${one}
@@ -38,19 +38,20 @@ ${AGENT_USAGE}
   every page, and --limit N sets the size of each page, not how many events
   are printed.
 
-  note, answer, charter, pause and resume print the event id they send, before
-  sending it (on standard error with --json). --event-id UUID sends that id
-  instead of a fresh one: running the same command again with the same id and
-  the same content is safe, because the host records the event once, and it
-  refuses the id with different content.
+  note, answer, charter writes, pause and resume print the event id before
+  sending it, along with the selected agent key when --agent was omitted.
+  With --json these go to standard error. Use --event-id UUID to retry a
+  write with the same id and content. Each agent keeps its own event ids.
+  For unattended retries, pin --portal-url, --system-id and --agent so each
+  attempt reaches the same log.
 
-  settings shows the agent settings of the whole host, which govern every
-  agent on every design system: the soul (the text each agent starts from),
-  the model, and the soonest and latest wake in seconds. Only a host
-  administrator can read or change them. With --soul-file, --soul-stdin,
-  --model, --wake-min or --wake-max it changes only those settings and prints
-  the result; when they changed in the meantime nothing is saved, and running
-  it again applies the change to the new settings.
+  settings shows the soul (the text each system agent starts from), model
+  and wake bounds in seconds for the whole host. --model also selects the
+  model for designer Requests, toolkit repairs and follower updates.
+  Only a host administrator can read or change these settings. Pass
+  --soul-file, --soul-stdin, --model, --wake-min or --wake-max to change
+  the corresponding values. If another administrator saves a change in the
+  meantime, the host refuses the write.
 
   The host checks keys, names, text sizes and settings and answers with its
   own message. --json prints the host's answer as-is; for settings, only its
@@ -60,7 +61,8 @@ ${AGENT_USAGE}
 const integer = /^\d{1,15}$/;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 // A snapshot file is written into --out only under a plain file name.
-const plainName = name => typeof name === "string" && name !== "" && name !== "." && name !== ".." && !/[\\/\0]/.test(name) && path.basename(name) === name;
+const windowsSpecialName = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³])(?:\.|$)/i;
+const plainName = name => name && name !== "." && name !== ".." && !/[\\/\x00-\x1f]/.test(name) && (process.platform !== "win32" || !windowsSpecialName.test(name));
 
 async function readBodyFile(file, flag = "--file") {
   const handle = await fs.open(path.resolve(file), "r").catch(error => { if (error.code === "ENOENT") throw new Error(`${flag} names a missing file: ${file}`); throw error; });
@@ -126,14 +128,6 @@ function describeStatus(status) {
   return lines;
 }
 
-function soleAgent(result) {
-  const agents = Array.isArray(result.agents) ? result.agents : [];
-  if (!agents.length) throw new Error("This design system has no agents. Create one with timds agent create KEY --name NAME.");
-  if (agents.length === 1) return agents[0].key;
-  throw new Error([`This design system has ${agents.length} agents. Pass --agent KEY to choose one:`,
-    ...agents.map(agent => `  ${terminalText(agent.key)}  ${terminalText(agent.name)}`)].join("\n"));
-}
-
 function describeSnapshot(snapshot) {
   const files = Object.entries(snapshot.files);
   if (snapshot.seq === null || snapshot.seq === undefined) return ["This agent has no snapshot."];
@@ -145,21 +139,65 @@ function describeSnapshot(snapshot) {
 
 async function writeSnapshot(snapshot, directory) {
   const files = Object.entries(snapshot.files);
-  // Refuse the whole snapshot before writing any of it.
+  if (snapshot.seq == null || snapshot.redactedAt || !files.length) return [];
   const unsafe = files.find(([name]) => !plainName(name));
   if (unsafe) throw new Error(`The snapshot names a file that is not a plain file name: ${terminalText(JSON.stringify(unsafe[0]))}. Nothing was written.`);
   const root = path.resolve(directory);
-  await fs.mkdir(root, { recursive: true });
-  const written = [];
-  for (const [name, text] of files) {
-    const target = path.join(root, name);
-    if (path.dirname(target) !== root) throw new Error(`Refusing to write outside ${root}: ${terminalText(name)}`);
-    const existing = await fs.lstat(target).catch(error => { if (error.code === "ENOENT") return null; throw error; });
-    if (existing && !existing.isFile()) throw new Error(`Refusing to replace something that is not a regular file: ${target}`);
-    await fs.writeFile(target, text, "utf8");
-    written.push({ path: target, bytes: Buffer.byteLength(text) });
+  await fs.mkdir(root, { recursive: true, mode: 0o700 });
+  if (!(await fs.lstat(root)).isDirectory()) throw new Error(`Snapshot output must be a directory: ${terminalText(root)}`);
+  // A private staging directory on the destination filesystem also serializes exports into it.
+  const stage = path.join(root, ".timds-agent-snapshot.tmp");
+  try {
+    await fs.mkdir(stage, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error(`Snapshot staging directory already exists: ${terminalText(stage)}. Another export may be running. If a previous export was interrupted, check its originals before removing the directory, or choose a different --out.`);
   }
-  return written;
+  const incoming = path.join(stage, "files");
+  const originals = path.join(stage, "originals");
+  const planned = [];
+  const changed = [];
+  let keepBackups = false;
+  try {
+    await fs.mkdir(incoming);
+    await fs.mkdir(originals);
+    for (const [name, text] of files) {
+      const target = path.join(root, name);
+      const existing = await fs.lstat(target).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+      if (existing && !existing.isFile()) throw new Error(`Snapshot destination must be a regular file: ${terminalText(target)}`);
+      const staged = path.join(incoming, name);
+      try {
+        await fs.writeFile(staged, text, { mode: 0o600, flag: "wx" });
+      } catch (error) {
+        if (error.code === "EEXIST") throw new Error(`Snapshot file names collide on this filesystem: ${terminalText(name)}`);
+        throw error;
+      }
+      planned.push({ target, staged, backup: existing ? path.join(originals, name) : null, bytes: Buffer.byteLength(text) });
+    }
+    for (const file of planned) {
+      if (file.backup) {
+        await fs.rename(file.target, file.backup);
+        changed.push(file);
+        if (!(await fs.lstat(file.backup)).isFile()) throw new Error(`Snapshot destination changed: ${terminalText(file.target)}`);
+      }
+      await fs.rename(file.staged, file.target);
+      if (!file.backup) changed.push(file);
+    }
+    return planned;
+  } catch (error) {
+    try {
+      for (const file of changed.reverse()) {
+        if (file.backup) await fs.rename(file.backup, file.target);
+        else await fs.unlink(file.target);
+      }
+    } catch (restoreError) {
+      keepBackups = true;
+      throw new Error(`Snapshot export failed (${error.message}). Restoration failed (${restoreError.message}). Remaining originals are in ${terminalText(originals)}.`, { cause: error });
+    }
+    throw error;
+  } finally {
+    if (!keepBackups) await fs.rm(stage, { recursive: true, force: true });
+  }
 }
 
 function describeSettings(view, { soulText = true } = {}) {
@@ -192,16 +230,16 @@ export async function runSystemAgentCli(args, { output }) {
   const [action, ...rest] = positionals;
   if (values.help || !action || action === "help") return output(help);
   const actions = ["list", "create", "delete", "rename", "status", "snapshot", "log", "note", "answer", "charter", "pause", "resume", "redact", "settings"];
-  const appended = ["note", "answer", "charter", "pause", "resume"].includes(action);
   const settingFlags = ["soul-file", "soul-stdin", "model", "wake-min", "wake-max"].filter(flag => values[flag] !== undefined);
   const bodied = ["note", "answer", "charter"].includes(action);
   const fromFile = values.file !== undefined;
+  const writing = ["note", "answer", "pause", "resume"].includes(action) || (action === "charter" && (fromFile || values.stdin));
   const text = action === "answer" ? rest.slice(1) : action === "note" ? rest : [];
   const registry = ["list", "create", "delete", "rename"].includes(action);
   const positionalCount = { list: 0, create: 1, delete: 1, rename: 1, status: 0, snapshot: 0, log: 0, note: rest.length, answer: rest.length, charter: 0, pause: 0, resume: 0, redact: 1, settings: 0 }[action];
   // A key fills one URL path segment, so it is never empty or a dot segment;
   // its shape is the host's to check.
-  let key = registry ? rest[0] : values.agent;
+  const key = registry ? rest[0] : values.agent;
   if (!actions.includes(action) || rest.length !== positionalCount
     || (!["list", "settings"].includes(action) && key !== undefined && ["", ".", ".."].includes(key))
     || (action === "answer" && !integer.test(rest[0] ?? ""))
@@ -213,7 +251,7 @@ export async function runSystemAgentCli(args, { output }) {
     || (values.limit !== undefined && !integer.test(values.limit))
     || ((registry || action === "settings") && values.agent !== undefined)
     || (["create", "rename"].includes(action) !== (values.name !== undefined))
-    || (!appended && values["event-id"] !== undefined) || (values["event-id"] !== undefined && !uuid.test(values["event-id"]))
+    || (values["event-id"] !== undefined && (!writing || !uuid.test(values["event-id"])))
     || (action !== "snapshot" && values.out !== undefined) || values.out === ""
     || (action !== "settings" && settingFlags.length) || (action === "settings" && values["system-id"] !== undefined)
     || (values["soul-file"] !== undefined && values["soul-stdin"])
@@ -227,12 +265,8 @@ export async function runSystemAgentCli(args, { output }) {
   const print = result => { output(JSON.stringify(result, null, 2)); return result; };
   // A write's own input is read and checked before any request.
   const kind = action === "pause" ? "paused" : action === "resume" ? "resumed" : action;
-  const writing = appended && (action !== "charter" || fromFile || values.stdin);
   const body = !writing ? undefined : fromFile ? await readBodyFile(values.file) : values.stdin ? await readBodyStdin() : bodied ? text.join(" ") : values.reason;
   if (["note", "answer"].includes(kind) && !body) throw new Error(`The ${kind} is empty.`);
-  // Without --agent a per-agent command acts only on a system's one agent;
-  // with several it stops before any write and names them.
-  if (!registry && action !== "settings" && key === undefined) key = soleAgent(await run("agent-list"));
 
   if (action === "list") {
     const result = await run("agent-list");
@@ -293,9 +327,8 @@ export async function runSystemAgentCli(args, { output }) {
     const snapshot = await run("agent-snapshot");
     const written = values.out === undefined ? null : await writeSnapshot(snapshot, values.out);
     if (values.json) return print(snapshot);
-    if (!written) { for (const line of describeSnapshot(snapshot)) output(line); return snapshot; }
-    for (const file of written) output(`Wrote ${terminalText(file.path)} (${file.bytes} bytes)`);
-    if (!written.length) output("This agent has no snapshot; nothing was written.");
+    if (!written?.length) { for (const line of describeSnapshot(snapshot)) output(line); return snapshot; }
+    for (const file of written) output(`Wrote ${terminalText(file.target)} (${file.bytes} bytes)`);
     return snapshot;
   }
   if (action === "log") {
@@ -307,17 +340,20 @@ export async function runSystemAgentCli(args, { output }) {
   }
   if (action === "redact") {
     const seq = Number(rest[0]);
-    if (!values.yes && !await confirm(`Blank the body of agent event #${seq}? This cannot be undone.`, "Redaction needs confirmation; pass --yes in noninteractive sessions.")) throw new Error("Redaction cancelled; pass --yes to confirm.");
-    const result = await run("agent-redact", { seq });
+    const result = await run("agent-redact", { seq, onAgentSelected: async selectedKey => {
+      if (!values.yes && !await confirm(`Blank the body of event #${seq} for agent ${terminalText(selectedKey)}? This cannot be undone.`, "Redaction needs confirmation; pass --yes in noninteractive sessions.")) throw new Error("Redaction cancelled; pass --yes to confirm.");
+    } });
     if (values.json) return print(result);
     output(`Redacted agent event #${result.event?.seq ?? seq}.`);
     return result;
   }
   const eventId = values["event-id"] ?? randomUUID();
   // Shown before it is sent, so a caller whose request ends without an answer can send it again.
-  if (values.json) process.stderr.write(`Event id: ${eventId}\n`); else output(`Event id: ${eventId}`);
   const event = { eventId, kind, ...(body === undefined ? {} : { body }), ...(action === "answer" ? { refs: { askSeq: Number(rest[0]) } } : {}) };
-  const result = await run("agent-append", { event });
+  const result = await run("agent-append", { event, onAgentSelected: selectedKey => {
+    const receipt = key === undefined ? `Agent: ${terminalText(selectedKey)}\nEvent id: ${eventId}` : `Event id: ${eventId}`;
+    if (values.json) process.stderr.write(`${receipt}\n`); else output(receipt);
+  } });
   if (values.json) return print(result);
   const posted = { note: "Note", answer: "Answer", charter: "Charter", paused: "Pause", resumed: "Resume" }[kind];
   output(`${posted} recorded as agent event #${result.event?.seq ?? "?"}.`);

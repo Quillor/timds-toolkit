@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -62,7 +62,7 @@ const hostSettings = () => ({
 // `refusal` is the sentence a host gives on every agent and stream route: its
 // own when the feature is off, the router's when it is too old to have the
 // routes. `command` is the CLI group the fixture runs.
-async function fixture(t, { refusal, command = "agent", agentStatus = status, files = snapshotFiles, settingsRace = false, initialAgents = [main] } = {}) {
+async function fixture(t, { refusal, command = "agent", agentStatus = status, snapshot = {}, settings = hostSettings(), settingsRace = false, initialAgents = [main], onAgentList } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "timds-agent-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
@@ -70,7 +70,6 @@ async function fixture(t, { refusal, command = "agent", agentStatus = status, fi
   const agents = initialAgents.map(agent => ({ ...agent }));
   const used = new Set(agents.map(agent => agent.key));
   const senders = [];
-  const settings = hostSettings();
   const appended = new Map();
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -113,7 +112,10 @@ async function fixture(t, { refusal, command = "agent", agentStatus = status, fi
     }
     if (refusal || !entry.path.startsWith(`${base}/agents`)) return send(404, { error: refusal ?? "Route not found" });
     if (entry.path === `${base}/agents`) {
-      if (request.method === "GET") return send(200, { apiVersion: 1, sourceId, agents });
+      if (request.method === "GET") {
+        await onAgentList?.(directory);
+        return send(200, { apiVersion: 1, sourceId, agents });
+      }
       if (used.has(entry.body.key)) return send(409, { error: "An agent with this key already exists" });
       const agent = { id: randomUUID(), key: entry.body.key, name: entry.body.name, createdAt: "2026-12-01T11:00:00.000Z", createdBy: main.createdBy };
       agents.push(agent); used.add(agent.key);
@@ -132,7 +134,7 @@ async function fixture(t, { refusal, command = "agent", agentStatus = status, fi
       return send(200, { apiVersion: 1, sourceId, agent });
     }
     if (request.method === "GET" && rest === "/snapshot") {
-      return send(200, { apiVersion: 1, sourceId, ...(Object.keys(files).length ? { seq: 9, at: "2026-12-01T11:00:00.000Z", files } : { seq: null, at: null, files: {} }), redactedAt: null });
+      return send(200, { apiVersion: 1, sourceId, seq: 9, at: "2026-12-01T11:00:00.000Z", redactedAt: null, files: snapshotFiles, ...snapshot });
     }
     if (request.method === "GET" && rest === "/events") {
       const after = Number(entry.query.get("after"));
@@ -156,9 +158,9 @@ async function fixture(t, { refusal, command = "agent", agentStatus = status, fi
   await once(server, "listening");
   t.after(() => new Promise(resolve => server.close(resolve)));
   const portal = `http://127.0.0.1:${server.address().port}`;
-  const run = async (args, { input = "", code: expected = 0 } = {}) => {
+  const run = async (args, { input = "", code: expected = 0, useWorkspace = false } = {}) => {
     // The agent settings are the host's own and take no design system.
-    const system = command === "agent" && args[0] === "settings" ? [] : ["--system-id", systemId];
+    const system = useWorkspace || (command === "agent" && args[0] === "settings") ? [] : ["--system-id", systemId];
     const child = spawn(process.execPath, [cli, command, ...args, ...system, "--portal-url", portal], {
       cwd: directory, env: { ...process.env, TIMDS_ACCESS_TOKEN: "synthetic-cli-token" }, signal: AbortSignal.timeout(10_000),
     });
@@ -195,7 +197,7 @@ test("the agent CLI reads and writes a system agent log over HTTP", async t => {
   const noted = (await run(["note", "Use the example.com palette next."])).stdout;
   assert.match(noted, /^Note recorded as agent event #5\.$/m);
   const note = requests.at(-1);
-  assert.equal(noted, `Event id: ${note.body.eventId}\nNote recorded as agent event #5.\n`);
+  assert.equal(noted, `Agent: main\nEvent id: ${note.body.eventId}\nNote recorded as agent event #5.\n`);
   assert.equal(note.method, "POST");
   assert.equal(note.path, `${base}/agents/main/events`);
   assert.equal(note.version, "1");
@@ -253,6 +255,15 @@ test("the agent CLI says when the host has system agents off or lacks them, in o
   const old = await fixture(t, { refusal: "Route not found" });
   assert.equal((await old.run(["note", "Hello"], { code: 1 })).stderr, "TimDS: This host does not offer system agents; it may need an update.\n");
   assert.equal(old.requests.length, 1);
+  for (const [args, feature] of [
+    [["rename", "main", "--name", "Keeper"], "agent renaming"],
+    [["snapshot", "--agent", "main"], "agent snapshots"],
+    [["settings"], "agent settings"],
+  ]) {
+    const count = old.requests.length;
+    assert.equal((await old.run(args, { code: 1 })).stderr, `TimDS: This host does not offer ${feature}; it may need an update.\n`);
+    assert.equal(old.requests.length, count + 1);
+  }
 });
 
 test("the stream CLI manages senders, reads the system's event stream and says when the host has it off", async t => {
@@ -317,30 +328,76 @@ test("the agent CLI renames an agent, reads its snapshot and status, and retries
 
   const eventId = randomUUID();
   const first = await run(["note", "Warm the accent.", "--event-id", eventId, "--json"]);
-  assert.equal(first.stderr, `Event id: ${eventId}\n`);
+  assert.equal(first.stderr, `Agent: main\nEvent id: ${eventId}\n`);
   assert.equal(requests.at(-1).body.eventId, eventId);
   const recorded = JSON.parse(first.stdout);
   assert.equal(recorded.event.id, eventId);
   // A retry after an uncertain outcome is the same event; other content under that id is refused.
-  assert.equal((await run(["note", "Warm the accent.", "--event-id", eventId])).stdout, `Event id: ${eventId}\nNote recorded as agent event #${recorded.event.seq}.\n`);
+  assert.equal((await run(["note", "Warm the accent.", "--agent", "main", "--event-id", eventId])).stdout, `Event id: ${eventId}\nNote recorded as agent event #${recorded.event.seq}.\n`);
   assert.match((await run(["note", "Cool the accent.", "--event-id", eventId], { code: 1 })).stderr, /TimDS host returned 409: This eventId was already used for a different event/);
   const sent = requests.length;
   await run(["pause", "--event-id", "not-a-uuid"], { code: 1 });
   await run(["status", "--event-id", eventId], { code: 1 });
+  await run(["charter", "--event-id", eventId], { code: 1 });
   assert.equal(requests.length, sent);
 
   const older = await fixture(t);
   assert.doesNotMatch((await older.run(["status"])).stdout, /Last wake|Failures|Snapshot|Principal/);
 });
 
-test("the agent CLI refuses a snapshot file name that would leave --out and says when there is no snapshot", async t => {
-  const unsafe = await fixture(t, { files: { "notes.md": "ok", "../escape.md": "no" } });
-  const out = path.join(unsafe.directory, "out");
-  assert.match((await unsafe.run(["snapshot", "--out", out], { code: 1 })).stderr, /not a plain file name: "\.\.\/escape\.md"\. Nothing was written\./);
+test("snapshot reports absent, redacted and empty snapshots without creating an output directory", async t => {
+  const snapshot = { seq: null, at: null, files: {} };
+  const { directory, run } = await fixture(t, { snapshot });
+  const out = path.join(directory, "out");
+  assert.equal((await run(["snapshot", "--out", out])).stdout, "This agent has no snapshot.\n");
+  Object.assign(snapshot, { seq: 9, at: "2026-12-01T11:00:00.000Z" });
+  assert.equal((await run(["snapshot", "--out", out])).stdout, `Snapshot #9  ${snapshot.at}  0 files\n`);
+  snapshot.redactedAt = "2026-12-01T12:00:00.000Z";
+  assert.equal((await run(["snapshot", "--out", out])).stdout, `Snapshot #9  ${snapshot.at}  [redacted ${snapshot.redactedAt}]\n`);
   await assert.rejects(readdir(out), { code: "ENOENT" });
+});
 
-  const empty = await fixture(t, { files: {} });
-  assert.equal((await empty.run(["snapshot"])).stdout, "This agent has no snapshot.\n");
+test("snapshot exports private files and checks every destination before replacing any", async t => {
+  const snapshot = { files: { "notes.md": "ok", "../escape.md": "no" } };
+  const { directory, run } = await fixture(t, { snapshot });
+  const out = path.join(directory, "out");
+  const args = ["snapshot", "--out", out];
+  assert.match((await run(args, { code: 1 })).stderr, /not a plain file name: "\.\.\/escape\.md"\. Nothing was written\./);
+  await assert.rejects(readdir(out), { code: "ENOENT" });
+  snapshot.files = { "notes.md": "Café.\r\n", "plan.txt": "Ship." };
+  await run(args);
+  const notes = path.join(out, "notes.md"), plan = path.join(out, "plan.txt");
+  if (process.platform !== "win32") {
+    assert.equal((await stat(out)).mode & 0o077, 0);
+    assert.equal((await stat(notes)).mode & 0o077, 0);
+  }
+  assert.equal(await readFile(notes, "utf8"), "Café.\r\n");
+  const original = path.join(directory, "earlier.md");
+  await link(notes, original);
+  snapshot.files["notes.md"] = "Updated";
+  await rm(plan);
+  await symlink(original, plan);
+  assert.match((await run(args, { code: 1 })).stderr, /must be a regular file/);
+  assert.equal(await readFile(notes, "utf8"), "Café.\r\n");
+  await rm(plan);
+  await mkdir(plan);
+  assert.match((await run(args, { code: 1 })).stderr, /must be a regular file/);
+  assert.equal(await readFile(notes, "utf8"), "Café.\r\n");
+  await rm(plan, { recursive: true });
+  await run(args);
+  assert.equal(await readFile(notes, "utf8"), "Updated");
+  assert.equal(await readFile(original, "utf8"), "Café.\r\n");
+
+  snapshot.files = { "notes.md": "First", "NOTES.md": "Second" };
+  const capitalized = path.join(out, "NOTES.md");
+  if (await stat(capitalized).catch(error => { if (error.code === "ENOENT") return null; throw error; })) {
+    assert.match((await run(args, { code: 1 })).stderr, /file names collide/);
+    assert.equal(await readFile(notes, "utf8"), "Updated");
+  } else {
+    await run(args);
+    assert.equal(await readFile(notes, "utf8"), "First");
+    assert.equal(await readFile(capitalized, "utf8"), "Second");
+  }
 });
 
 test("the agent settings command shows and changes only the agent settings, and stops on a concurrent change", async t => {
@@ -377,11 +434,30 @@ test("the agent settings command shows and changes only the agent settings, and 
   assert.equal(raced.requests.length, 2);
 });
 
+test("agent settings on an older host can change its model and refuse a mixed update before writing", async t => {
+  const settings = hostSettings();
+  delete settings.settings.agentSoul;
+  delete settings.settings.agentWakeMinSeconds;
+  delete settings.settings.agentWakeMaxSeconds;
+  const { requests, run } = await fixture(t, { settings });
+  const missing = await run(["settings", "--model", "new-model", "--wake-min", "600"], { code: 1 });
+  assert.match(missing.stderr, /host does not offer the agentWakeMinSeconds setting/);
+  assert.deepEqual(requests.map(request => request.method), ["GET"]);
+
+  const saved = JSON.parse((await run(["settings", "--model", "new-model", "--json"])).stdout);
+  assert.deepEqual(Object.keys(saved.settings), ["agentModel"]);
+  assert.equal(saved.settings.agentModel.value, "new-model");
+  assert.deepEqual(requests.at(-1).body.settings, { agentModel: "new-model" });
+});
+
 test("without --agent a per-agent command uses the system's only agent and stops when there are several or none", async t => {
   // One agent, whatever its key: used, after one read of the list.
   const tokens = { ...main, id: randomUUID(), key: "tokens", name: "Token keeper" };
-  const one = await fixture(t, { initialAgents: [tokens] });
-  assert.match((await one.run(["note", "Warm the accent."])).stdout, /^Note recorded as agent event #5\.$/m);
+  // A workspace change after discovery must not retarget the pending write.
+  const one = await fixture(t, { initialAgents: [tokens],
+    onAgentList: directory => writeFile(path.join(directory, "timds.json"), JSON.stringify({ systemId: "example/other" })) });
+  await writeFile(path.join(one.directory, "timds.json"), JSON.stringify({ systemId }));
+  assert.match((await one.run(["note", "Warm the accent."], { useWorkspace: true })).stdout, /^Note recorded as agent event #5\.$/m);
   assert.deepEqual(one.requests.map(item => `${item.method} ${item.path}`), [`GET ${base}/agents`, `POST ${base}/agents/tokens/events`]);
   await one.run(["status", "--agent", "tokens"]);
   assert.equal(one.requests.length, 3);
@@ -403,4 +479,10 @@ test("without --agent a per-agent command uses the system's only agent and stops
   const none = await fixture(t, { initialAgents: [] });
   assert.equal((await none.run(["log"], { code: 1 })).stderr, "TimDS: This design system has no agents. Create one with timds agent create KEY --name NAME.\n");
   assert.equal(none.requests.length, 1);
+
+  const invalid = await fixture(t, { initialAgents: [{ ...main, key: ".." }] });
+  const rejected = await invalid.run(["pause"], { code: 1 });
+  assert.equal(rejected.stderr, "TimDS: The host returned an invalid agent key.\n");
+  assert.equal(rejected.stdout, "");
+  assert.deepEqual(invalid.requests.map(item => item.method), ["GET"]);
 });

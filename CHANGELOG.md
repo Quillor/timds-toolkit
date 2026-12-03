@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- `timds agent note|answer|charter|pause|resume` print the event id they
-  send (on standard error with `--json`) and take `--event-id UUID`, so a
-  caller can retry a write after an uncertain outcome: the host records the
-  same id with the same content once. `timds agent rename KEY --name NAME`
+- `timds agent note|answer|charter|pause|resume` writes print the event id
+  they send (on standard error with `--json`) and take `--event-id UUID`.
+  Retrying the same content with that id against the same agent returns its
+  recorded event. `timds agent rename KEY --name NAME`
   renames an agent, `timds agent snapshot [--out DIR]` prints or saves the
   files the agent last kept for itself, and `timds agent status` shows the
   last wake, failures, snapshot and the agent's principal id when the host
