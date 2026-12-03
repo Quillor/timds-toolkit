@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- `timds agent note|answer|charter|pause|resume` writes print the event id
+  they send (on standard error with `--json`) and take `--event-id UUID`.
+  Retrying the same content with that id against the same agent returns its
+  recorded event. `timds agent rename KEY --name NAME`
+  renames an agent, `timds agent snapshot [--out DIR]` prints or saves the
+  files the agent last kept for itself, and `timds agent status` shows the
+  last wake, failures, snapshot and the agent's principal id when the host
+  reports them. `timds agent settings` reads and, with `--soul-file`,
+  `--soul-stdin`, `--model`, `--wake-min` or `--wake-max`, changes the
+  host-wide agent settings for host administrators; it shows nothing else of
+  the host's settings and stops when they changed in the meantime.
+- Behaviour change for a design system with more than one agent: the
+  per-agent `timds agent` commands (`status`, `snapshot`, `log`, `note`,
+  `answer`, `charter`, `pause`, `resume`, `redact`) no longer default
+  `--agent` to `main`. Without `--agent` they read the system's agents
+  first: with exactly one they act on it, whatever its key; with several
+  they stop before sending anything and list each agent's key and name; with
+  none they say to create one. A system with one agent behaves as before,
+  at the cost of one extra read when `--agent` is omitted; one whose only
+  agent is not `main` now works without `--agent`.
 - The hosted skill and the hosted documents now describe a TimDS host as it
   behaves: no session expires and a claim lapses after 24 hours, anyone the
   design system authorizes can join an open session, sign-in in a remote

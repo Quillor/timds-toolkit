@@ -1379,12 +1379,16 @@ npx --yes @dtconcepts/timds@latest submit --note "Describe the change" --json
 ```
 
 **System agents.** A hosted design system can have several agents, each with
-a private log. `timds agent list|create|delete` manages them, and
-`timds agent status|log|note|answer|charter|pause|resume|redact` reads
-one agent's log and writes the owner's entries (`--agent KEY`, default
-`main`), the same as Studio's Agent tab. The host allows these commands to its
-administrators today, checks what they send, and answers that the system
-agent is not enabled when its operator has it off.
+a private log. `timds agent list|create|delete|rename` manages them, and
+`timds agent status|snapshot|log|note|answer|charter|pause|resume|redact` reads
+one agent's log and writes the owner's entries, the same as Studio's Agent
+tab. `--agent KEY` names the agent; without it a command acts on the system's
+only agent and stops, listing the keys, when the system has several.
+For a retry, pass the same `--agent KEY`, `--event-id UUID` and content
+to the same system and host. The agent records the event once. Host
+administrators can use `timds agent settings` to read or change the soul,
+model and wake bounds for every system agent. The model also applies to
+designer Requests, toolkit repairs and follower updates.
 
 **System event stream.** A hosted design system also has one private stream
 of events from outside: mail and web posts from other tools.

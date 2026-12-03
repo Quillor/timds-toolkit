@@ -181,15 +181,19 @@ timds draft close spring-refresh
 # System agents (host administrators today)
 timds agent list --system-id example/core
 timds agent create tokens --name 'Token keeper' --system-id example/core
-timds agent delete tokens --yes --system-id example/core
-timds agent status --system-id example/core
-timds agent log --system-id example/core
-timds agent note 'Review the button tokens this week' --system-id example/core
-timds agent answer 12 --file answer.md --system-id example/core
-timds agent charter --file charter.md --system-id example/core
+timds agent rename tokens --name 'Token steward' --system-id example/core
+timds agent status --agent tokens --system-id example/core
+timds agent snapshot --out ./token-snapshot --agent tokens --system-id example/core
+timds agent log --agent tokens --system-id example/core
+timds agent note 'Review the button tokens this week' --agent tokens --system-id example/core --event-id 3f1c2a9e-5b7d-4e8f-9a0b-1c2d3e4f5a6b
+timds agent answer 12 --file answer.md --agent tokens --system-id example/core
+timds agent charter --file charter.md --agent tokens --system-id example/core
+timds agent resume --agent tokens --system-id example/core
 timds agent pause --reason 'Holiday freeze' --agent tokens --system-id example/core
-timds agent resume --system-id example/core
-timds agent redact 9 --yes --system-id example/core
+timds agent redact 9 --yes --agent tokens --system-id example/core
+timds agent delete tokens --yes --system-id example/core
+timds agent settings
+timds agent settings --soul-file soul.md --wake-min 1800
 
 # System event stream (host administrators today)
 timds stream senders --system-id example/core
@@ -199,8 +203,8 @@ timds stream log --after 40 --limit 20 --system-id example/core
 timds stream remove deploys --system-id example/core
 ```
 
-The `agent` commands act on one hosted design system's agents and resolve the
-host and system the way `active-work` does. A system can have several
+Commands for a system’s agents resolve the host and system the way
+`active-work` does. A system can have several
 agents, each with its own private log. `list` prints each agent's key, name
 and creation time. `create KEY --name NAME` adds one, and a new agent starts
 paused. The host checks the key, the name and every text an owner writes, and
@@ -208,22 +212,60 @@ its refusals (a malformed key, a key in use or used before, too many agents,
 a text that is too long) are shown as it gives them. `delete KEY` erases that
 agent's log and its key cannot be used
 again; it asks for confirmation on a terminal and otherwise needs `--yes`.
-Every other command acts on the agent `--agent KEY` names, `main` by default,
-and an unknown key is reported with a pointer to `timds agent list`. `status`
-shows the agent's name and key, whether it is paused and by whom, its next wake, a running or held wake, and the
-open asks with their sequence numbers; `log` prints the whole timeline oldest
+`rename KEY --name NAME` changes an agent's name; its key never changes.
+Commands for one agent accept `--agent KEY`. If you omit it, the CLI reads the
+system's agent list and selects its only agent. An empty list prompts you to
+create an agent. With several agents, the CLI lists their keys and names and
+asks you to choose one.
+
+`status` shows the agent's name and key, who paused it, running or scheduled
+wakes, and open asks with their sequence numbers. Hosts that offer the
+extended status also report the last wake's outcome, its failure reason and
+step, the consecutive failure count, when a retry is due, the snapshot's file
+names and sizes, and the agent's principal id.
+
+`snapshot` prints each saved file's name, size and text. `--out DIR` writes
+the original text into `DIR`, creating the directory when there are files to
+export. It checks the names and destinations before replacing any existing
+regular files. A name must identify a single file, and each name must be
+distinct on the destination filesystem. Directories and symbolic links at
+file destinations stop the export. Other files in the directory are retained.
+Use a fresh directory for an exact copy of the snapshot. On systems with POSIX
+permissions the command creates private files and directories for the export.
+
+`log` prints the whole timeline oldest
 first, one event per block: it follows every page, so `--limit N` sets the
 size of each page it reads, never how many events it prints, and `--after
 SEQ` starts past an event. `note`, `answer`, `charter`, `pause` and
-`resume` append an owner entry with a fresh `eventId`; text comes from the
-argument, `--file` or `--stdin`. `charter` without a file prints the current
-text. `redact` blanks one entry's body after confirmation, or with `--yes`.
-`--json` prints the host's answer;
-for `log` it is one answer holding every page's events. A host with the
-feature off answers "The system agent is not enabled on this host.", and one
-without the agent routes "This host does not offer system agents; it may need
-an update."; a signed-in principal who is not an administrator gets the
-host's refusal.
+`resume` append an owner entry with a fresh `eventId`, or the one
+`--event-id UUID` gives; text comes from the argument, `--file` or `--stdin`.
+Each write prints its `Event id:` before sending the request. When the CLI
+selects the system’s only agent, it also prints that agent’s key. With
+`--json` these lines go to standard error and the host’s answer goes to standard output.
+After a lost response, repeat the write against the same host, system and
+agent key with the same id and content. Each agent keeps its own event ids.
+Changing the kind, references or unredacted body for an existing id returns
+HTTP 409. After redaction, the host can still match the kind and references
+and returns the redacted event. `charter` without a file or standard input
+prints the current text. `redact` blanks one entry’s body after confirmation
+or with `--yes`.
+
+`settings` shows host administrators the model, the soonest and latest wake
+in seconds, and the soul's size and text. Each value is marked as set on the
+host or inherited from its default. The soul and wake bounds apply to every
+system agent on the host. The model also applies to designer Requests,
+toolkit repairs and follower updates. Use `--portal-url URL` to select the
+host. `--soul-file PATH` or `--soul-stdin`, `--model ID`, `--wake-min SECONDS`
+and `--wake-max SECONDS` change the corresponding settings. The command
+reads the current revision and sends one change carrying that revision.
+If another administrator saves a change in the meantime, the host refuses
+the write and the command says to run it again.
+
+`--json` prints the host's answer. For `log`, it combines events from every
+page. For `settings`, it includes the agent settings, revision, update time
+and API version. If the host has disabled system agents or lacks a requested
+route, the CLI reports that when you try to use it. The host checks the
+caller's administrator access.
 
 The `stream` commands act on the one private event stream a hosted design
 system has: events from outside, sent as mail or as web posts from other
@@ -777,10 +819,13 @@ and `X-TimDS-API-Version: 1`:
 | POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?,expectedCurrentVersionId?}` |
 | GET/POST | `/api/timds/design-systems/:id/agents` | List the system's agents, or create `{key,name}` |
 | POST | `/api/timds/design-systems/:id/agents/:key/deletion` | `{apiVersion:1}`; delete the agent and erase its log |
-| GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, open asks, next wake |
+| POST | `/api/timds/design-systems/:id/agents/:key/name` | Rename the agent with `{name}` |
+| GET | `/api/timds/design-systems/:id/agents/:key` | Agent status, including the last wake and snapshot metadata when available |
+| GET | `/api/timds/design-systems/:id/agents/:key/snapshot` | Latest snapshot sequence, timestamps and file contents |
 | GET | `/api/timds/design-systems/:id/agents/:key/events?after=&limit=` | Agent log page `{events,latestSeq,hasMore}`, ascending |
 | POST | `/api/timds/design-systems/:id/agents/:key/events` | `{eventId,kind,body?,refs?}` for an owner kind |
 | POST | `/api/timds/design-systems/:id/agents/:key/events/:seq/redaction` | `{apiVersion:1}`; blank one entry's body |
+| GET/PATCH | `/api/timds/admin/host-settings` | Read the agent settings or update them with `{expectedRevision,settings}` |
 | GET | `/api/timds/design-systems/:id/stream?after=&limit=` | Event stream page `{events,latestSeq,hasMore}`, ascending |
 | GET/POST | `/api/timds/design-systems/:id/stream/senders` | List the stream's senders, or create `{key,kind}` with kind `http` or `email` |
 | POST | `/api/timds/design-systems/:id/stream/senders/:key/deletion` | `{apiVersion:1}`; remove the sender and close its address |
