@@ -5,10 +5,10 @@ description: Finish a design change in a TimDS Design System and send it for rev
 
 # Ship a design change
 
-The designer says "done". You make it reviewable: a clean check, a look at
-the result, a changelog note in their words, and a draft pull request. You
-never merge, release, publish to the portal, or move a product's pin; those
-are other people's decisions, and you say so when asked.
+The designer says "done". You make it reviewable with a clean check, a look
+at the result, a changelog note in their words, and a draft pull request in
+a Git checkout. An operator decides whether to merge or publish the Git
+change, and a developer moves the product's pin.
 
 ## Installation mode
 
@@ -123,7 +123,7 @@ production once, in order:
    separate decision. The `design-handoff` skill writes the
    brief that developer needs; offer to run it once the release exists.
 
-Do not mark the pull request ready for review, merge it, or run `publish`
+In a Git checkout, do not mark the pull request ready for review, merge it, or run `publish`
 unless the person asking is authorized to and says so.
 
 ## If you use TimDS Cloud

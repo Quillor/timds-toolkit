@@ -98,8 +98,9 @@ to attach. `timds whoami` gives the caller's own principal id and
 `timds principals` lists who can be invited. `timds sessions close` closes the
 workspace's session, only when the human asks. Return the `Preview:`
 addresses `timds submit` prints, which open the frozen submission on the
-pages the session changed, with the work receipt. When publication is
-requested, run dry-run, review it, then publish with explicit confirmation.
+pages the session changed, with the work receipt. When taking the change live
+is part of the assignment, use that receipt's `--submission ID` for both the
+dry run and the confirmed publish. Follow the system's hosted skill.
 Never put access tokens in source or session metadata.
 
 ## Publish media to the host

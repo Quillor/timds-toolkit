@@ -154,9 +154,8 @@ timds status
 timds history
 
 # Publisher's right (a person or an agent)
-timds publish --dry-run
-timds publish --yes
-timds publish --yes --no-wait
+timds publish --submission SUBMISSION_ID --dry-run
+timds publish --submission SUBMISSION_ID --yes  # add --no-wait to return on acceptance
 timds publication show PUBLICATION_ID
 timds rollback 2026.12.01-1 --dry-run
 timds rollback 2026.12.01-1 --yes
@@ -255,11 +254,11 @@ answer. A host with the feature off
 answers as it does for `agent`, and one without the stream routes "This host
 does not offer the system event stream; it may need an update."
 
-Publication waits for the host's final result, including automatic retries
-while session cleanup is `closing`. A cleanup error records the latest attempt
-and does not end polling early. The wait is bounded to 30 minutes; if cleanup
-remains pending, the CLI reports that the publication committed and gives the
-same-submission command to resume waiting without creating another publication.
+Publication waits up to 30 minutes for the host's final result, including
+automatic retries while session cleanup is `closing`. A cleanup error records
+the latest attempt. When the wait times out, the CLI prints the read-only
+`publication show` command for that publication and host. If cleanup is
+pending, it also reports that the publication has committed.
 
 As soon as the host accepts a publication, `publish` prints
 `Publication ID: STATUS (submission ID)` and the read-only
@@ -382,7 +381,11 @@ request. `publish` selects the latest submission unless `--submission` is
 provided, rechecks current main and the publisher grant, and requires
 confirmation (`--yes` for automation). `--dry-run` reports conflicts and
 checks without publishing. `rollback VERSION` also requires a publisher
-and confirmation. Humans can do all of this in Studio. Successful publication
+and confirmation. To undo a particular release, pass
+`--expected-current-version-id UUID` using `result.publication.version_id`
+from its publication receipt. The host checks that the release is still live
+when it moves the public pointer. A newer release stops the rollback.
+Humans can do all of this in Studio. Successful publication
 closes the session. Set `TIMDS_PORTAL_URL` to start `timds mcp` in an empty
 agent workspace; the tools share this CLI implementation.
 
@@ -686,7 +689,7 @@ host, then the selected saved login. Pass both `--source-id` and
 timds site show --source-id UUID --json
 timds site show --wait
 timds site show --source-id UUID --wait --commit SHA --timeout-seconds 600
-timds publish --yes --wait-site
+timds publish --submission SUBMISSION_ID --yes --wait-site
 timds site retry --source-id UUID
 ```
 
@@ -771,7 +774,7 @@ and `X-TimDS-API-Version: 1`:
 | GET/POST | `/api/timds/design-systems/:id/drafts` | List, or create `{name,from,idempotencyKey?}` |
 | GET | `/api/timds/design-systems/:id/drafts/:name/snapshot` | Authenticated draft source |
 | POST | `/api/timds/design-systems/:id/drafts/:name/close` | Close draft and live resources |
-| POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?}` |
+| POST | `/api/timds/design-systems/:id/rollback` | `{version,dryRun?,expectedCurrentVersionId?}` |
 | GET/POST | `/api/timds/design-systems/:id/agents` | List the system's agents, or create `{key,name}` |
 | POST | `/api/timds/design-systems/:id/agents/:key/deletion` | `{apiVersion:1}`; delete the agent and erase its log |
 | GET | `/api/timds/design-systems/:id/agents/:key` | Agent status: agent, paused, charter, open asks, next wake |

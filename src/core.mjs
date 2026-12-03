@@ -2241,7 +2241,7 @@ ${SITE_USAGE}
   timds submit --note INTENT [--root PATH] [--portal-url URL] [--dry-run] [--json]
   timds publish [--submission ID] [--kit-approval-id UUID] [--dry-run] [--yes] [--wait-site [--timeout-seconds N] | --no-wait] [--root PATH] [--skip-build] [--skip-push] [--portal-url URL] [--json]
 ${PUBLICATION_USAGE}
-  timds rollback VERSION [--system-id ID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
+  timds rollback VERSION [--system-id ID] [--expected-current-version-id UUID] [--root PATH] [--portal-url URL] [--dry-run] [--yes] [--json]
 ${AGENT_USAGE}
 ${STREAM_USAGE}
   timds extract --publish [--root PATH] [--skip-build] [--portal-url URL] [--source-commit SHA]
@@ -2451,13 +2451,13 @@ export async function runCli(argv) {
   if (command === "publication") {
     if (["help", "--help", "-h"].includes(rest[0])) return output(`Usage:\n${PUBLICATION_USAGE}`);
     const { values, positionals } = parseArgs({ args: rest.slice(1), allowPositionals: true, options: {
-      "portal-url": { type: "string" }, root: { type: "string" }, "credentials-path": { type: "string" },
+      "portal-url": { type: "string" }, root: { type: "string" }, "credentials-path": { type: "string" }, token: { type: "string" },
       json: { type: "boolean" }, help: { type: "boolean", short: "h" },
     } });
     if (values.help) return output(`Usage:\n${PUBLICATION_USAGE}`);
     if (rest[0] !== "show" || positionals.length !== 1) throw new Error(`Usage:\n${PUBLICATION_USAGE}`);
     const result = await runHostedCommand("publication-show", {
-      root: values.root, publicationId: positionals[0], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"],
+      root: values.root, publicationId: positionals[0], portalUrl: values["portal-url"], credentialsPath: values["credentials-path"], token: values.token,
     });
     if (values.json) output(JSON.stringify(result, null, 2));
     else for (const line of describePublication(result)) output(line);

@@ -170,9 +170,13 @@ export function siteFollowCommand(cli, sourceId, portal, commit) {
 }
 
 export const PUBLICATION_USAGE = "  timds publication show PUBLICATION_ID [--portal-url URL] [--json]";
+export const isPublicationId = value => typeof value === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(value);
 
 /** The read-only command that reports a publication's state later. */
 export function publicationCheckCommand(cli, publicationId, portal) {
+  if (!isPublicationId(publicationId)) {
+    throw new Error("TimDS host returned an invalid publication ID");
+  }
   return `${cli} publication show ${publicationId} --portal-url ${quotePortal(portal)}`;
 }
 

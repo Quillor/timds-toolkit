@@ -18,7 +18,10 @@
   work and `timds check` passes, otherwise stop after `timds submit`. The
   "Never" list no longer names them. `design-ship`, the editing skill's
   Cloud reference, the scaffolded `AGENTS.md` and `README.md`, the README and
-  `docs/timds-cloud.md` say the same.
+  `docs/timds-cloud.md` say the same. The hosted skill uses the reviewed
+  submission ID through publication. To undo a broken release,
+  `rollback --expected-current-version-id UUID` checks that the release
+  is still live when the host changes the public pointer.
 - Hosted `timds publish` prints the publication id and a check command as
   soon as the host accepts the publication, before it waits (on standard
   error with `--json`). `timds publish --yes --no-wait` returns at that point

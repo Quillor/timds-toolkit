@@ -1,13 +1,14 @@
 ---
 name: __SKILL_NAME__
-description: Contribute to the __SYSTEM_NAME__ design system (__SYSTEM_ID__) hosted on TimDS at __HOST_ORIGIN__ with the TimDS CLI. Use when asked to change, check, or submit for review that design system, or to join one of its editing sessions.
+description: Contribute to the __SYSTEM_NAME__ design system (__SYSTEM_ID__) hosted on TimDS at __HOST_ORIGIN__ with the TimDS CLI. Use when asked to join a session, change or check this system, submit work for review, publish a submission, check its publication, or roll back a release.
 ---
 
 # __SYSTEM_NAME__ on TimDS
 
 This design system lives on a TimDS host, not in a repository you have checked
 out. You fetch it into a local workspace with the TimDS CLI, edit the files
-there, check them, and submit the result for the designer to review in Studio.
+there, check them, and submit the result. When the designer asks to take it
+live, publish the reviewed submission if you hold the publisher's right.
 The designer directs the work; you run every command. Never hand the designer
 a command to run, except the one browser sign-in that only they can complete.
 
@@ -210,10 +211,14 @@ the designer says the change is done and `timds check` passes:
 timds submit --note "<the change, in the designer's words>"
 ```
 
-It freezes a submission with a preview for review in Studio; it does not
-publish. Report the submission id and every `Preview:` address the command
-prints (they open on the pages this session changed, not on the system's
-front page).
+For a session targeting main, this freezes a submission with a preview for
+review in Studio. Report the submission id and every `Preview:` address.
+Each address opens on a page this session changed.
+
+If the session was started with `--draft`, submitting integrates the
+change into that draft. Report the integration. When asked to release the
+whole draft, join the draft session itself, review and check its combined
+changes, and submit from there to get its main-target submission id.
 
 Publishing is the next step: it makes the submission the live release, and
 when the workspace has a site it is also what deploys the site. Anyone who
@@ -221,36 +226,42 @@ holds the publisher's right on this system can publish, a person or an
 agent, in Studio or with `timds publish`. Publish when taking the change
 live is part of the work you were given and `timds check` passes; when you
 were asked only to prepare a change for review, stop after `timds submit`
-and report. From the session folder:
+and report. Use the id from the submission you reviewed for both commands.
 
 ```bash
-timds publish --dry-run
-timds publish --yes --wait-site
+timds publish --submission SUBMISSION_ID --dry-run
+timds publish --yes --submission SUBMISSION_ID --wait-site
 ```
 
 `--dry-run` shows the submission, its version, preview and changes, and
 publishes nothing. Without a terminal, `timds publish` stops unless you pass
-`--yes`. It publishes this session's submission (outside the session folder,
-name it with `--submission ID`) and waits until the publication is done;
-`--wait-site` then waits for the site deployment too, and
-`--timeout-seconds N` bounds that wait. Publish right after you submit: an
-update after a submit withdraws the submission until you submit again.
+`--yes`. From outside the session folder, add `--portal-url __HOST_ORIGIN__`.
+The CLI waits for publication to finish. `--wait-site` then waits for the
+site deployment, and `--timeout-seconds N` bounds that wait. Another member
+can change the session or supersede the submission between review and
+publication. If the host reports this, review the current changes before
+publishing a new submission.
 Publishing closes the session. Without the publisher's right, the host
 refuses with a 403 saying publishing requires an active publisher grant;
 report that instead of retrying.
 
 A publication takes several minutes on the host and runs on whether or not
 anyone waits; `timds publish` prints its id as soon as the host accepts it.
-When you should not wait, start it with `timds publish --yes --no-wait`,
-note the publication id it prints, and read the result later with
-`timds publication show <id>`. Running `timds publish` again is not a check:
-it repeats the preflight and, after a failure, queues the publication again.
+When you should not wait, use `timds publish --yes --submission SUBMISSION_ID --no-wait`.
+Save the printed `publication show` command, which includes the publication
+id and the host, and run it later to check the result. Inspect the returned
+status even when the command succeeds. Running `timds publish` again repeats
+the preflight and, after a failure, queues the publication again.
 
 Rolling back makes an earlier release live again, by its version label:
 `timds rollback VERSION --system-id __SYSTEM_ID__ --portal-url __HOST_ORIGIN__ --yes`
 (`--dry-run` instead of `--yes` shows what it would do and changes nothing).
-It needs the same right. Roll back when asked, or to undo a release you
-published that turned out broken.
+It needs the same publisher's right. When undoing a broken release you
+published, first confirm the earlier version to restore. Add
+`--expected-current-version-id BROKEN_VERSION_ID` to the rollback command.
+Use `result.publication.version_id` from your published receipt
+(`timds publication show PUBLICATION_ID --json`). If the current release
+has changed, report that to the designer.
 
 A session that publication or `timds sessions
 close` has closed answers every later command with "closed": its folder is
