@@ -35,6 +35,7 @@ export function wordpressThemeFiles(brand) {
       layout: { contentSize: '720px', wideSize: '1200px' },
       color: { palette: Object.entries(brand.colors).map(([role, color]) => ({ slug: role, color, name: colorNames[role] })) },
       typography: {
+        defaultFontSizes: false,
         fontFamilies: [
           { slug: 'display', name: 'Display', fontFamily: brand.fonts.display.family },
           { slug: 'body', name: 'Body', fontFamily: brand.fonts.body.family },
@@ -43,6 +44,7 @@ export function wordpressThemeFiles(brand) {
         fontSizes: typeSizes.map(([key, label]) => ({ slug: key, name: label, size: brand.type[key] })),
       },
       spacing: {
+        defaultSpacingSizes: false,
         units: ['px', 'em', 'rem', '%', 'vw'],
         spacingSizes: Object.entries(spacingSlugs).map(([step, spacingSlug]) => ({ slug: spacingSlug, name: `Space ${step}`, size: brand.space[step] })),
       },
@@ -56,7 +58,6 @@ export function wordpressThemeFiles(brand) {
       elements: {
         link: { color: { text: 'var(--wp--preset--color--accent-2)' }, typography: { textDecoration: 'underline' }, ':hover': { typography: { textDecoration: 'none' } }, ':focus': { outline: { color: 'var(--wp--preset--color--accent)', offset: '3px', style: 'solid', width: '3px' } } },
         heading: {
-          color: { text: 'var(--wp--preset--color--ink)' },
           typography: {
             fontFamily: 'var(--wp--preset--font-family--display)', fontWeight: brand.fonts.display.weight, lineHeight: brand.type.displayLeading,
             ...(px(brand.type.displayTracking, 0) !== 0 ? { letterSpacing: brand.type.displayTracking } : {}),

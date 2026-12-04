@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { inflateRawSync } from 'node:zlib';
-import { initializeRepository, runWithOutputSink } from './core.mjs';
+import { initializeRepository, runCli, runWithOutputSink } from './core.mjs';
 import { crc32, shopifyThemeFiles, themeBrand, websiteThemes, wordpressThemeFiles, zipFiles } from './themes.mjs';
 import { buildViewer } from './viewer.mjs';
 
@@ -126,6 +126,15 @@ function inspect(input, label) {
   const settings = JSON.parse(text(shopifyZip['config/settings_schema.json']));
   assert.equal(settings[0].name, 'theme_info');
   for (const key of ['theme_name', 'theme_version', 'theme_author', 'theme_documentation_url', 'theme_support_url']) assert.ok(settings[0][key], key);
+  const fontUrl = settings.flatMap(group => group.settings ?? []).find(setting => setting.id === 'font_stylesheet');
+  assert.equal(fontUrl.default, input.fontStylesheet);
+  assert.equal(JSON.parse(text(shopifyZip['templates/password.json'])).layout, 'password');
+  const product = text(shopifyZip['sections/main-product.liquid']);
+  const picker = text(shopifyZip['snippets/variant-picker.liquid']);
+  assert.match(product, /render 'variant-picker'/);
+  assert.match(picker, /product\.options_with_values/);
+  assert.match(picker, /href="[^"]*\?option_values=/);
+  assert.doesNotMatch(product + picker, /product\.variants\b/);
   assert.ok(Object.keys(JSON.parse(text(shopifyZip['config/settings_data.json'])).current).length > 10);
   const home = JSON.parse(text(shopifyZip['templates/index.json']));
   assert.equal(home.sections.hero.settings.heading, brand.copy.headlines[0]);
@@ -141,6 +150,12 @@ function inspect(input, label) {
   assert.equal(themeJson.version, 3);
   assert.ok(themeJson.$schema);
   assert.ok(themeJson.settings.color.palette.some(entry => entry.slug === 'accent' && entry.color === brand.colors.accent));
+  assert.equal(themeJson.settings.spacing.defaultSpacingSizes, false);
+  assert.equal(themeJson.settings.typography.defaultFontSizes, false);
+  assert.equal(themeJson.settings.spacing.spacingSizes.find(entry => entry.slug === '40').size, brand.space[3]);
+  assert.equal(themeJson.settings.typography.fontSizes.find(entry => entry.slug === 'small').size, brand.type.small);
+  assert.equal(themeJson.styles.elements.heading.color?.text, undefined);
+  assert.match(text(wp['patterns/call-to-action.php']), /"backgroundColor":"ink-ground","textColor":"ink-ground-text"/);
   const style = text(wp['style.css']);
   for (const field of ['Theme Name', 'Author', 'Description', 'Version', 'Requires at least: 6.6', 'Tested up to: 6.8', 'Requires PHP: 7.4', 'License: GPL-2.0-or-later', 'License URI', `Text Domain: ${brand.slug}`, 'Tags']) assert.ok(style.includes(field), `style.css ${field}`);
   for (const name of ['index', 'front-page', 'home', 'single', 'page', 'archive', 'search', '404']) {
@@ -192,6 +207,18 @@ test('a brand-kit build writes both zips and {{themes}} links them', async t => 
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   await runWithOutputSink(() => {}, () => initializeRepository(directory, { standalone: true, starter: 'brand-kit', name: 'Brand Kit' }));
   await fs.writeFile(path.join(directory, 'src/copy.json'), `${JSON.stringify({ name: 'Harbor & Pine', headlines: 'Made slowly, shipped kindly.' })}\n`);
+  await fs.mkdir(path.join(directory, 'tokens/palette'));
+  await fs.writeFile(path.join(directory, 'tokens/palette/brand.json'), JSON.stringify({
+    'action.main': { value: '#a42617' },
+    muted: { value: '#765432' },
+    pending: { value: 'initial' },
+  }));
+  const colorGroup = path.join(directory, 'tokens/color.json');
+  const colors = JSON.parse(await fs.readFile(colorGroup, 'utf8'));
+  colors.accent.value = '{palette.brand.action.main}';
+  colors.muted.value = 'var(--palette-brand-pending, var(--palette-brand-muted))';
+  colors.canvas.value = '{palette.brand.pending}';
+  await fs.writeFile(colorGroup, JSON.stringify(colors));
   const color = path.join(directory, 'src/pages/brand/color.html');
   await fs.writeFile(color, `${await fs.readFile(color, 'utf8')}\n{{themes}}\n`);
   const quiet = console.log;
@@ -201,9 +228,20 @@ test('a brand-kit build writes both zips and {{themes}} links them', async t => 
   assert.match(html, /Download your website theme/);
   assert.match(html, /<a class="button" href="\/downloads\/harbor-pine-shopify-theme\.zip" download>Download for Shopify<\/a> <span class="tag">\d+ KB<\/span>/);
   assert.match(html, /<a class="button" href="\/downloads\/harbor-pine-wordpress-theme\.zip" download>Download for WordPress<\/a>/);
+  const out = path.join(directory, 'exported');
+  await runWithOutputSink(() => {}, () => runCli(['themes', '--root', directory, '--out', out]));
   for (const platform of ['shopify', 'wordpress']) {
-    const zip = readZip(await fs.readFile(path.join(directory, `dist/downloads/harbor-pine-${platform}-theme.zip`)));
-    assert.ok(Object.keys(zip).length > 15);
+    const filename = `harbor-pine-${platform}-theme.zip`;
+    const built = await fs.readFile(path.join(directory, 'dist/downloads', filename));
+    assert.deepEqual(await fs.readFile(path.join(out, filename)), built);
+    const files = readZip(built);
+    if (platform === 'shopify') {
+      const { current } = JSON.parse(text(files['config/settings_data.json']));
+      assert.deepEqual([current.color_accent, current.color_muted, current.color_canvas], ['#a42617', '#765432', '#f5f7fa']);
+    } else {
+      const { palette } = JSON.parse(text(files['harbor-pine/theme.json'])).settings.color;
+      assert.deepEqual(['accent', 'muted', 'canvas'].map(role => palette.find(entry => entry.slug === role).color), ['#a42617', '#765432', '#f5f7fa']);
+    }
   }
   // A system that is not a brand kit renders nothing and writes no downloads.
   const plain = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'timds-themes-plain-')));

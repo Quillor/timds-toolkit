@@ -7,6 +7,7 @@
 // (`build`) and `timds themes` do the reading and writing.
 import { deflateRawSync } from 'node:zlib';
 import { brandKitCopySamples, brandKitFoundationTokens } from './brand-kit.mjs';
+import { substituteVars, tokenCssName, tokenCssValue } from './token-values.mjs';
 import { encoder, px } from './themes-util.mjs';
 import { shopifyThemeFiles } from './themes-shopify.mjs';
 import { wordpressThemeFiles } from './themes-wordpress.mjs';
@@ -19,19 +20,46 @@ const imageExtensions = new Set(['svg', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'av
 
 const own = (object, key) => (object && Object.hasOwn(object, key) ? object[key] : undefined);
 
-/** A token's string value from a tokens.json style map: `{group: {name: {value}}}` or `{group: {name: 'value'}}`. */
-function tokenValue(tokens, group, name) {
-  const entry = own(own(tokens, group), name);
-  const value = typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? entry.value : undefined;
-  return typeof value === 'string' && value.trim() && value.trim() !== 'initial' ? value.trim() : undefined;
+function tokenValues(groups) {
+  const values = new Map();
+  for (const [group, entries] of Object.entries(groups)) {
+    for (const [name, entry] of Object.entries(entries)) {
+      const value = typeof entry === 'string' ? entry : entry?.value;
+      if (typeof value === 'string' && value.trim() && value.trim() !== 'initial') {
+        values.set(tokenCssName(`${group}.${name}`), tokenCssValue(value.trim()));
+      }
+    }
+  }
+  return values;
 }
 
-function resolveToken(tokens, group, name, depth = 0) {
-  const sample = own(own(brandKitFoundationTokens, group), name)?.value;
-  let value = tokenValue(tokens, group, name) ?? sample;
-  if (typeof value !== 'string') throw new Error(`Unknown token ${group}.${name}`);
-  if (depth > 8) return sample ?? value;
-  return value.replace(/\{([a-z0-9_-]+)\.([a-z0-9_.-]+)\}/gi, (_match, referenceGroup, referenceName) => resolveToken(tokens, referenceGroup, referenceName, depth + 1));
+const sampleValues = tokenValues(brandKitFoundationTokens);
+
+// Themes don't ship the viewer's variables. Resolve each slot to a concrete
+// value with the same CSS names and var() fallbacks that a viewer page uses.
+function themeTokenReader(tokens) {
+  const authored = tokenValues(tokens);
+  const resolved = new Map();
+  const resolving = new Set();
+
+  function expand(value) {
+    if (value === undefined) return undefined;
+    const state = { depth: 0, references: new Set(), unresolved: new Set() };
+    const result = substituteVars(value, lookup, state);
+    return state.unresolved.size ? undefined : result;
+  }
+
+  function lookup(name) {
+    if (resolved.has(name)) return resolved.get(name);
+    if (resolving.has(name)) return undefined;
+    resolving.add(name);
+    const value = expand(authored.get(name)) ?? expand(sampleValues.get(name));
+    resolving.delete(name);
+    resolved.set(name, value);
+    return value;
+  }
+
+  return (group, name) => lookup(tokenCssName(`${group}.${name}`));
 }
 
 /** `#rrggbb` from a hex, rgb() or hsl() color; null for anything else. */
@@ -58,10 +86,7 @@ export function toHex(value) {
   return null;
 }
 
-function colorToken(tokens, role) {
-  const hex = toHex(resolveToken(tokens, 'color', role));
-  return hex ?? toHex(own(brandKitFoundationTokens.color, role).value) ?? '#000000';
-}
+const sampleToken = themeTokenReader({});
 
 const lines = text => String(text ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 
@@ -83,8 +108,8 @@ export function themeBrand({ tokens = {}, copy = {}, media = {}, fontStylesheet 
   const copyValue = key => (typeof own(copy, key) === 'string' && copy[key].trim() ? copy[key].trim() : brandKitCopySamples[key]);
   const name = lines(copyValue('name'))[0] || lines(brandKitCopySamples.name)[0];
   const slug = slugify(name) || 'brand';
-  const colors = Object.fromEntries(colorRoles.map(role => [role, colorToken(tokens, role)]));
-  const token = (group, key) => resolveToken(tokens, group, key);
+  const token = themeTokenReader(tokens);
+  const colors = Object.fromEntries(colorRoles.map(role => [role, toHex(token('color', role)) ?? toHex(sampleToken('color', role))]));
   const family = (key, weightKey) => ({ family: token('font', key), ...(weightKey ? { weight: String(Math.round(px(token('font', weightKey), 400))) } : {}) });
   const approved = typeof fontStylesheet === 'string' && /^https:\/\/[^\s"'<>]+$/.test(fontStylesheet.trim()) ? fontStylesheet.trim() : '';
   const resolvedMedia = {};

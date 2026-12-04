@@ -2,6 +2,7 @@
 // compatible with existing builds and published consumer bundles.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { tokenCssName } from './token-values.mjs';
 
 export const CONTRACT_LAYOUT_FILE = '.timds/contract-layout.json';
 const json = value => `${JSON.stringify(value, null, 2)}\n`;
@@ -52,7 +53,7 @@ export async function readContractGroups(root) {
   const references = new Map();
   const cssNames = new Map();
   for (const [group, entries] of Object.entries(tokens)) for (const [key, token] of Object.entries(entries)) {
-    const name = `${group}.${key}`, css = `--${group}-${key}`.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    const name = `${group}.${key}`, css = tokenCssName(name);
     if (cssNames.has(css)) throw new Error(`Token CSS name collision: ${css}`);
     cssNames.set(css, name);
     references.set(name, [...token.value.matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)].map(match => match[1]));

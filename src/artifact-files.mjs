@@ -13,10 +13,8 @@ export const MAX_ARTIFACT_TOTAL_BYTES = 80_000_000;
 export const MAX_DIRECTORY_DEPTH = 20;
 export const MAX_SCANNED_ENTRIES = 5_000;
 
-export async function collectArtifactFiles(root) {
-  const files = [];
+async function walkArtifact(root, visit) {
   let scannedEntries = 0;
-  let totalBytes = 0;
   const walk = async (directory, depth) => {
     if (depth > MAX_DIRECTORY_DEPTH) throw new Error("design-system/dist exceeds the directory depth limit");
     const entries = (await fs.readdir(directory, { withFileTypes: true })).sort((left, right) => left.name.localeCompare(right.name));
@@ -31,26 +29,41 @@ export async function collectArtifactFiles(root) {
         continue;
       }
       if (!info.isFile()) continue;
-      if (info.size > MAX_ARTIFACT_FILE_BYTES) {
-        throw new Error(`${path.relative(root, absolutePath)} exceeds the ${MAX_ARTIFACT_FILE_BYTES}-byte artifact file limit`);
-      }
-      totalBytes += info.size;
-      if (totalBytes > MAX_ARTIFACT_TOTAL_BYTES) {
-        throw new Error(`design-system/dist exceeds the ${MAX_ARTIFACT_TOTAL_BYTES}-byte total limit`);
-      }
-      if (files.length >= MAX_ARTIFACT_FILES) {
-        throw new Error(`design-system/dist contains more than ${MAX_ARTIFACT_FILES} files`);
-      }
-      const content = await fs.readFile(absolutePath);
-      files.push({
-        absolutePath,
-        bytes: info.size,
-        content,
-        path: path.relative(root, absolutePath).split(path.sep).join("/"),
-        sha256: createHash("sha256").update(content).digest("hex"),
-      });
+      await visit(absolutePath, info.size);
     }
   };
   await walk(root, 0);
+}
+
+/** Measure the regular files before deciding which optional downloads can fit. */
+export async function artifactUsage(root) {
+  let files = 0, bytes = 0;
+  await walkArtifact(root, (_file, size) => { files += 1; bytes += size; });
+  return { files, bytes };
+}
+
+export async function collectArtifactFiles(root) {
+  const files = [];
+  let totalBytes = 0;
+  await walkArtifact(root, async (absolutePath, size) => {
+    if (size > MAX_ARTIFACT_FILE_BYTES) {
+      throw new Error(`${path.relative(root, absolutePath)} exceeds the ${MAX_ARTIFACT_FILE_BYTES}-byte artifact file limit`);
+    }
+    totalBytes += size;
+    if (totalBytes > MAX_ARTIFACT_TOTAL_BYTES) {
+      throw new Error(`design-system/dist exceeds the ${MAX_ARTIFACT_TOTAL_BYTES}-byte total limit`);
+    }
+    if (files.length >= MAX_ARTIFACT_FILES) {
+      throw new Error(`design-system/dist contains more than ${MAX_ARTIFACT_FILES} files`);
+    }
+    const content = await fs.readFile(absolutePath);
+    files.push({
+      absolutePath,
+      bytes: size,
+      content,
+      path: path.relative(root, absolutePath).split(path.sep).join("/"),
+      sha256: createHash("sha256").update(content).digest("hex"),
+    });
+  });
   return { files, totalBytes };
 }

@@ -202,6 +202,7 @@
     "src/tokens.d.mts",
     "src/brand.mjs",
     "src/tokens.mjs",
+    "src/token-values.mjs",
     "src/video-producer.mjs",
     "src/video-boards.mjs",
     "src/video-crops.mjs",

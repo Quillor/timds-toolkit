@@ -8,8 +8,9 @@
   `downloads/<name>-wordpress-theme.zip` (a block theme on `theme.json`
   version 3), both generated from the kit's own tokens, copy and media, and
   the new `{{themes}}` placeholder renders the "Download your website theme"
-  block, which the kit's Use landing shows directly under its hero.
-  `timds themes [--root PATH] [--out DIR]` writes the same zips for any
+  block, which the kit's Use landing shows directly under its hero. The build
+  lists the downloads that fit the artifact limits.
+  `timds themes [--root PATH] [--out DIR]` writes both full archives for any
   system, and `@dtconcepts/timds/themes` exports the generators. The zips are
   byte-identical for identical input. See `docs/themes.md`.
 - The composer page says what it is before asking for anything: a new

@@ -116,6 +116,10 @@ input[type='checkbox'] { width: auto; min-height: 0; }
 .product__gallery { display: grid; gap: var(--space-4); }
 .product__gallery img { width: 100%; border-radius: var(--radius-media); }
 .product__form { display: grid; gap: var(--space-4); }
+.product__options { margin: var(--space-4) 0; padding: 0; border: 0; }
+.product__options ul { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0; padding: 0; list-style: none; }
+.product__options a { display: inline-block; padding: var(--space-2); border: var(--line-width) solid var(--color-line); border-radius: var(--radius-control); }
+.product__options [aria-current] { background: var(--color-ink); color: var(--color-canvas); }
 .product__description { margin-top: var(--space-6); }
 
 .cart__table { width: 100%; border-collapse: collapse; }
@@ -147,6 +151,41 @@ input[type='checkbox'] { width: auto; min-height: 0; }
 const themeJs = `/* Progressive enhancement only: every page works without this file. */
 (function () {
   document.documentElement.classList.remove('no-js');
+
+  // Each option is a real product URL. Only same-product changes need a partial render.
+  document.addEventListener('click', async function (event) {
+    const link = event.target.closest('a[data-option-value]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const section = link.closest('[data-product-section]');
+    const selection = new URL(link.href);
+    if (selection.origin !== location.origin || selection.pathname !== location.pathname) return;
+    event.preventDefault();
+    if (section.inert || link.hasAttribute('aria-current')) return;
+
+    const pageUrl = new URL(location.href);
+    pageUrl.searchParams.delete('variant');
+    pageUrl.searchParams.set('option_values', selection.searchParams.get('option_values'));
+    const requestUrl = new URL(pageUrl);
+    requestUrl.searchParams.set('section_id', section.dataset.productSection);
+    section.inert = true;
+    section.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('Product section unavailable');
+      const rendered = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = rendered.getElementById(section.id);
+      if (!next) throw new Error('Product section missing');
+      next.querySelector('[name="quantity"]').value = section.querySelector('[name="quantity"]').value;
+      section.replaceWith(next);
+      history.replaceState(history.state, '', pageUrl);
+      document.getElementById(link.id)?.focus({ preventScroll: true });
+      window.Shopify?.PaymentButton?.init?.();
+    } catch {
+      section.inert = false;
+      section.removeAttribute('aria-busy');
+      location.assign(pageUrl);
+    }
+  });
 
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
@@ -182,12 +221,11 @@ export function shopifyThemeFiles(brand) {
   const section = (file, liquid, schema) => {
     files[`sections/${file}.liquid`] = `${liquid.trim()}\n\n{% schema %}\n${json(localizeSchema(schema, `sections.${file}`, schemaLocale)).trimEnd()}\n{% endschema %}\n`;
   };
-  const template = (file, sections, order = Object.keys(sections)) => { files[`templates/${file}.json`] = json({ sections, order }); };
-  const mainTemplate = (file, type) => template(file, { main: { type } });
+  const template = (file, sections, layout) => { files[`templates/${file}.json`] = json({ ...(layout ? { layout } : {}), sections, order: Object.keys(sections) }); };
 
   // Theme settings -----------------------------------------------------
   const range = (id, label, min, max, step, value, unit = 'px') => ({ type: 'range', id, label, min, max, step, ...(unit ? { unit } : {}), default: clamp(Math.round(value / step) * step, min, max) });
-  const text = (id, label, value, info) => ({ type: 'text', id, label, default: value, ...(info ? { info } : {}) });
+  const text = (id, label, value, info) => ({ type: 'text', id, label, ...(value ? { default: value } : {}), ...(info ? { info } : {}) });
   const sizes = [
     ['type_display', 'Display size', 'display', 24, 96], ['type_title', 'Title size', 'title', 18, 64], ['type_lead', 'Lead size', 'lead', 14, 36],
     ['type_body', 'Body size', 'body', 12, 24], ['type_small', 'Small size', 'small', 10, 20], ['type_label', 'Label size', 'label', 8, 18],
@@ -229,7 +267,10 @@ export function shopifyThemeFiles(brand) {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="{{ settings.color_accent }}">
     <link rel="canonical" href="{{ canonical_url }}">
-${has('favicon') ? `    <link rel="icon" href="${asset('favicon')}">\n` : "    {%- if settings.favicon != blank -%}\n      <link rel=\"icon\" type=\"image/png\" href=\"{{ settings.favicon | image_url: width: 32, height: 32 }}\">\n    {%- endif -%}\n"}    {%- render 'meta-tags' -%}
+    {%- if settings.favicon != blank -%}
+      <link rel="icon" href="{{ settings.favicon | image_url: width: 32, height: 32 }}">
+    ${has('favicon') ? `{%- else -%}\n      <link rel="icon" href="${asset('favicon')}">\n    ` : ''}{%- endif -%}
+    {%- render 'meta-tags' -%}
     {%- render 'css-variables' -%}
     {%- if settings.font_stylesheet != blank -%}
       <link rel="stylesheet" href="{{ settings.font_stylesheet }}">
@@ -337,14 +378,48 @@ ${[1, 2, 3, 4, 6, 8, 12].map(step => `    --space-${step}: ${brand.space[step]};
   endif
 -%}
 <p class="price{% if on_sale %} price--on-sale{% endif %}">
-  {%- if on_sale -%}
+  {%- if target == nil -%}
+    ${T('products.unavailable', 'Unavailable')}
+  {%- elsif on_sale -%}
     <ins><span class="visually-hidden">${T('products.sale_price', 'Sale price')}</span> {{ target.price | money }}</ins>
     <s><span class="visually-hidden">${T('products.regular_price', 'Regular price')}</span> {{ target.compare_at_price | money }}</s>
   {%- else -%}
     <span class="visually-hidden">${T('products.regular_price', 'Regular price')}</span> {{ target.price | money }}
   {%- endif -%}
-  {%- unless product.available %} <span>${T('products.sold_out', 'Sold out')}</span>{% endunless -%}
+  {%- if target and target.available == false %} <span>${T('products.sold_out', 'Sold out')}</span>{% endif -%}
 </p>
+`;
+  files['snippets/variant-picker.liquid'] = `{%- comment -%}
+  Shopify resolves the selected option value IDs on the product URL, including
+  combinations outside the first 250 variants and combinations with no variant.
+{%- endcomment -%}
+{%- capture selected_ids -%}
+  {%- for option in product.options_with_values -%}
+    {%- assign selected_value = option.values | where: 'selected' | first -%}
+    {{- selected_value.id -}}{%- unless forloop.last -%},{%- endunless -%}
+  {%- endfor -%}
+{%- endcapture -%}
+{%- assign selected_ids = selected_ids | split: ',' -%}
+{%- for option in product.options_with_values -%}
+  <fieldset class="product__options">
+    <legend>{{ option.name | escape }}</legend>
+    <ul>
+      {%- for option_value in option.values -%}
+        {%- capture next_selection -%}
+          {%- for id in selected_ids -%}
+            {%- if forloop.index == option.position -%}{{ option_value.id }}{%- else -%}{{ id }}{%- endif -%}
+            {%- unless forloop.last -%},{%- endunless -%}
+          {%- endfor -%}
+        {%- endcapture -%}
+        {%- assign product_path = option_value.product_url | default: request.path | split: '?' | first -%}
+        <li><a id="Option-{{ section_id }}-{{ option_value.id }}" data-option-value href="{{ product_path | escape }}?option_values={{ next_selection }}"{% if option_value.selected %} aria-current="true"{% endif %}>
+          {{- option_value.name | escape -}}
+          {%- unless option_value.available %} (${T('products.sold_out', 'Sold out')}){% endunless -%}
+        </a></li>
+      {%- endfor -%}
+    </ul>
+  </fieldset>
+{%- endfor -%}
 `;
   files['snippets/product-card.liquid'] = `{%- comment -%}
   A product in a grid. Accepts: card_product (object), eager (boolean, optional).
@@ -547,46 +622,40 @@ ${logoBranches.join('\n')}
     {%- endpaginate -%}`;
   section('main-product', `{%- liquid
   assign current_variant = product.selected_or_first_available_variant
+  assign gallery_images = product.media | where: 'media_type', 'image'
+  assign featured_image = current_variant.featured_image | default: gallery_images.first.preview_image
 -%}
-<section class="section">
+<section class="section" id="Product-{{ section.id }}" data-product-section="{{ section.id }}">
   <div class="page-width product">
     <div class="product__gallery">
-      {%- for media in product.media -%}
-        {%- if media.media_type == 'image' -%}
+      {%- if featured_image -%}
+        {%- assign alt_text = featured_image.alt | default: product.title -%}
+        {{ featured_image | image_url: width: 1200 | image_tag: sizes: '(min-width: 990px) 55vw, 100vw', widths: '600, 900, 1200', loading: 'eager', alt: alt_text }}
+      {%- endif -%}
+      {%- for media in gallery_images -%}
+        {%- unless media.preview_image.src == featured_image.src -%}
           {%- assign alt_text = media.alt | default: product.title -%}
-          {%- if forloop.first -%}
-            {{ media.preview_image | image_url: width: 1200 | image_tag: sizes: '(min-width: 990px) 55vw, 100vw', widths: '600, 900, 1200', loading: 'eager', alt: alt_text }}
-          {%- else -%}
-            {{ media.preview_image | image_url: width: 1200 | image_tag: sizes: '(min-width: 990px) 55vw, 100vw', widths: '600, 900, 1200', loading: 'lazy', alt: alt_text }}
-          {%- endif -%}
-        {%- endif -%}
+          {{ media.preview_image | image_url: width: 1200 | image_tag: sizes: '(min-width: 990px) 55vw, 100vw', widths: '600, 900, 1200', loading: 'lazy', alt: alt_text }}
+        {%- endunless -%}
       {%- endfor -%}
     </div>
     <div>
       {%- if section.settings.show_vendor and product.vendor != blank -%}<p class="eyebrow">{{ product.vendor | escape }}</p>{%- endif -%}
       <h1>{{ product.title | escape }}</h1>
       {%- render 'price', product: product -%}
-      {%- form 'product', product, class: 'product__form', novalidate: 'novalidate' -%}
-        {%- unless product.has_only_default_variant -%}
-          <div class="field">
-            <label for="Variant-{{ section.id }}">${T('products.variant', 'Option')}</label>
-            <select id="Variant-{{ section.id }}" name="id">
-              {%- for variant in product.variants -%}
-                <option value="{{ variant.id }}"{% if variant == current_variant %} selected{% endif %}{% unless variant.available %} disabled{% endunless %}>{{ variant.title | escape }} &ndash; {{ variant.price | money }}</option>
-              {%- endfor -%}
-            </select>
-          </div>
-        {%- else -%}
-          <input type="hidden" name="id" value="{{ current_variant.id }}">
-        {%- endunless -%}
+      {%- unless product.has_only_default_variant -%}
+        {%- render 'variant-picker', product: product, section_id: section.id -%}
+      {%- endunless -%}
+      {%- form 'product', product, class: 'product__form' -%}
+        <input type="hidden" name="id" value="{{ current_variant.id }}"{% unless current_variant.available %} disabled{% endunless %}>
         <div class="field">
           <label for="Quantity-{{ section.id }}">${T('products.quantity', 'Quantity')}</label>
           <input id="Quantity-{{ section.id }}" type="number" name="quantity" value="1" min="1" inputmode="numeric">
         </div>
         <button type="submit" name="add"{% unless current_variant.available %} disabled{% endunless %}>
-          {%- if current_variant.available -%}${T('products.add_to_cart', 'Add to cart')}{%- else -%}${T('products.sold_out', 'Sold out')}{%- endif -%}
+          {%- if current_variant == nil -%}${T('products.unavailable', 'Unavailable')}{%- elsif current_variant.available -%}${T('products.add_to_cart', 'Add to cart')}{%- else -%}${T('products.sold_out', 'Sold out')}{%- endif -%}
         </button>
-        {%- if section.settings.show_dynamic_checkout -%}{{ form | payment_button }}{%- endif -%}
+        {%- if section.settings.show_dynamic_checkout and current_variant.available -%}{{ form | payment_button }}{%- endif -%}
       {%- endform -%}
       <div class="product__description rte">{{ product.description }}</div>
     </div>
@@ -889,7 +958,7 @@ ${logoBranches.join('\n')}
       ${field('ActivatePassword', T('customer.password', 'Password'), 'password', { name: 'customer[password]', attrs: 'autocomplete="new-password" required' })}
       ${field('ActivateConfirm', T('customer.password_confirmation', 'Confirm password'), 'password', { name: 'customer[password_confirmation]', attrs: 'autocomplete="new-password" required' })}
       <button type="submit" name="action" value="activate">${T('customer.activate.submit', 'Activate account')}</button>
-      <button type="submit" name="action" value="decline" class="button--secondary">${T('customer.activate.decline', 'Decline invitation')}</button>
+      <button type="submit" name="decline" value="1" formnovalidate class="button--secondary">${T('customer.activate.decline', 'Decline invitation')}</button>
     {%- endform -%}`);
   customer('main-reset-password', T('customer.reset.title', 'Reset password'), `{%- form 'reset_customer_password', class: 'form-narrow' -%}
       {{ form.errors | default_errors }}
@@ -928,13 +997,13 @@ ${logoBranches.join('\n')}
     rich_text: { type: 'rich-text', settings: { heading: brand.copy.headlines[1] || brand.copy.headlines[0], text: `<p>${tagline.replace(/[<>&]/g, '')}</p>`, alignment: 'center' } },
     featured_collection: { type: 'featured-collection', settings: { heading: 'Featured products' } },
     image_with_text: { type: 'image-with-text', settings: { heading: brand.copy.headlines[2] || brand.copy.headlines[0], text: `<p>${tagline.replace(/[<>&]/g, '')}</p>`, button_label: brand.copy.ctas[1] || brand.copy.ctas[0] } },
-  }, ['hero', 'rich_text', 'featured_collection', 'image_with_text']);
-  for (const [file, type] of [
+  });
+  for (const [file, type, layout] of [
     ['product', 'main-product'], ['collection', 'main-collection'], ['list-collections', 'main-list-collections'], ['cart', 'main-cart'],
-    ['page', 'main-page'], ['blog', 'main-blog'], ['article', 'main-article'], ['search', 'main-search'], ['404', 'main-404'], ['password', 'main-password'],
+    ['page', 'main-page'], ['blog', 'main-blog'], ['article', 'main-article'], ['search', 'main-search'], ['404', 'main-404'], ['password', 'main-password', 'password'],
     ['customers/login', 'main-login'], ['customers/register', 'main-register'], ['customers/account', 'main-account'], ['customers/order', 'main-order'],
     ['customers/addresses', 'main-addresses'], ['customers/activate_account', 'main-activate-account'], ['customers/reset_password', 'main-reset-password'],
-  ]) mainTemplate(file, type);
+  ]) template(file, { main: { type } }, layout);
 
   // Assets and locales -------------------------------------------------
   files['assets/base.css'] = baseCss;

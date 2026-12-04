@@ -16,8 +16,10 @@ zip files.
 into one brand object that both themes read.
 
 - **tokens**: the `tokens` groups the viewer reads (`color`, `font`, `type`,
-  `radius`, `line`, `shadow`, `space`, `motion`). References such as
-  `{color.accent}` resolve. Any value that is missing, `initial`, or a color
+  `radius`, `line`, `shadow`, `space`, `motion`). Both `{palette.brand.primary}`
+  and `var(--palette-brand-primary)` resolve against the same token groups as
+  the viewer, including nested groups. CSS variable fallbacks are honored.
+  Any value that is missing, `initial`, or a color
   that is not hex, `rgb()` or `hsl()` falls back to the stock sample in the
   slot contract (`brand-kit.mjs`).
 - **copy**: `name`, `tagline`, `url`, `headlines`, `ctas`, `topics`, `contact`.
@@ -34,9 +36,13 @@ into one brand object that both themes read.
 ## Build and CLI
 
 In a system whose `.timds/starter.json` names the `brand-kit` starter, `build`
-writes both archives to `dist/downloads/` and `{{themes}}` renders the
-"Download your website theme" block with a link and size for each. In any
-other system `{{themes}}` renders nothing.
+writes the archives to `dist/downloads/`. The `{{themes}}` block shows a link
+and size for each available download. Each published archive must fit the
+12,000,000-byte file limit. If the artifact exceeds its total size or file
+count limit, the toolkit omits the largest generated download first and
+updates the links. The build and check report each omission.
+`timds themes` still produces both full archives locally. In any other
+starter the placeholder renders nothing.
 
 ```
 timds themes [--root PATH] [--out DIR]

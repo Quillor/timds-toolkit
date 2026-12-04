@@ -79,7 +79,7 @@ import { DESIGNS_SOURCE_DIRECTORY, buildDesigns, checkDesigns, declaredClasses, 
 import { CHANGELOG_FILE, CHANGELOG_OUTPUT_DIRECTORY, buildChangelog, readUnreleasedNotes, renderChangelog, versionDate } from "./changelog.mjs";
 import { STARTER_KINDS, STARTER_LAYOUT_FILE, STARTER_RECORD_FILE, STARTER_SITE_FILE, describeStarterSteps, starterRemovalPaths, describeStarterSync, forceReplaceable, isStarterSystem, readStarterRecord, recordFreshStarter, requireStarterFloor, starterKind, starterPaths, starterPlumbingFiles, starterStatus, starterStatusPlan, syncStarter } from "./starter.mjs";
 import { extractArtifact, normalizeMachineConfig } from "./extract.mjs";
-import { normalizeWorkspaceAfter, viewerAppBarEntries } from "./viewer.mjs";
+import { fitWebsiteThemeDownloads, normalizeWorkspaceAfter, viewerAppBarEntries } from "./viewer.mjs";
 import { readFormatCatalog } from "./formats.mjs";
 import { postingTemplateWarnings, readPostingTemplate } from "./posting.mjs";
 import { normalizeBrandGuidance } from "./brand.mjs";
@@ -649,6 +649,19 @@ async function buildWorkspaceBundle(workspace) {
   return built;
 }
 
+/** Keep the bundle and its machine-readable companions in sync with the downloads that fit. */
+async function buildDerivedOutputs(workspace, options) {
+  let bundle;
+  let machine;
+  const refreshDerived = async () => {
+    bundle = await buildWorkspaceBundle(workspace);
+    machine = await extractWorkspace(workspace, options);
+  };
+  await refreshDerived();
+  await fitWebsiteThemeDownloads(workspace.designSystemRoot, { refreshDerived });
+  return { bundle, machine };
+}
+
 /** Harvest the built artifact into its machine-readable companions. */
 export async function extractWorkspace(workspace, { write = true, changelog: renderedChangelog = undefined, concepts: renderedConcepts = undefined } = {}) {
   const parentRecord = workspace.parentRecord === undefined ? await readParentRecord(workspace.designSystemRoot) : workspace.parentRecord;
@@ -775,10 +788,7 @@ export async function checkWorkspace(repoRootInput, options = {}) {
   const designs = await checkDesigns({ designSystemRoot: workspace.designSystemRoot, manifest: workspace.manifest });
   // The consumer bundle is derived output too: copied after the build and
   // the workspace check, before the machine layer summarizes it.
-  const bundle = await buildWorkspaceBundle(workspace);
-  // Machine artifacts are part of the published artifact, so they are written
-  // before validation counts and links the files.
-  const machine = await extractWorkspace(workspace, { changelog: changelog.rendered, concepts });
+  const { bundle, machine } = await buildDerivedOutputs(workspace, { changelog: changelog.rendered, concepts });
   machine.warnings = [...(machine.warnings || []), ...offshoot.warnings, ...starter.warnings];
   const artifact = await validateArtifact(workspace.designSystemRoot, workspace.manifest);
   const video = workspace.manifest.video ? await checkVideoWorkspace(workspace) : null;
@@ -3026,8 +3036,7 @@ export async function runCli(argv) {
     await buildWorkspaceDesigns(workspace);
     const concepts = await buildConcepts(workspace.designSystemRoot, { manifest: workspace.manifest });
     const changelog = await buildWorkspaceChangelog(workspace);
-    await buildWorkspaceBundle(workspace);
-    const result = await extractWorkspace(workspace, { changelog: changelog.rendered, concepts });
+    const { machine: result } = await buildDerivedOutputs(workspace, { changelog: changelog.rendered, concepts });
     if (!result.enabled) {
       if (options.publish) throw new Error("Cannot publish the machine index: extraction is disabled by timds.json machine.enabled");
       output("Machine extraction is disabled by timds.json machine.enabled.");

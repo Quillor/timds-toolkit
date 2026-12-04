@@ -44,6 +44,7 @@
 // stylesheets. build() invokes the package's design and changelog renderers;
 // the app bar links /designs/ and the overview's sitemap names each design.
 import { spawn } from "node:child_process";
+import { parse as parseHtml } from "parse5";
 import { createReadStream, existsSync } from "node:fs";
 import { access, cp, lstat, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -52,6 +53,8 @@ import { brandKitCopySamples, brandKitMediaSamples, brandKitSlots, brandKitLabel
 import { buildConcepts, conceptCard, CONCEPT_STATUSES, readConceptCatalog } from "./concepts.mjs";
 import { readPostingTemplate, renderPostingPreview, renderPostingTable } from "./posting.mjs";
 import { websiteThemes } from "./themes.mjs";
+import { artifactUsage, MAX_ARTIFACT_FILE_BYTES, MAX_ARTIFACT_FILES, MAX_ARTIFACT_TOTAL_BYTES } from "./artifact-files.mjs";
+import { tokenCssName, tokenCssValue } from "./token-values.mjs";
 import { WORKSPACE_SITE_MOUNT, findWorkspaceSite } from "./workspace-site.mjs";
 
 /** The design system's own folders, from the root a stub passes. */
@@ -64,10 +67,6 @@ const copiedDirectories = ["assets", "scripts", "styles"];
 const placeholder = /\{\{\s*([a-z]+)(?::([a-z0-9.-]+(?:\/[a-z0-9.-]+)*))?\s*\}\}/g;
 const colorValue = /^(?:#|rgba?\(|hsla?\(|oklch\(|oklab\(|color\()/i;
 const colorLiteral = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab)\(/i;
-
-function cssName(group, name) {
-  return `--${group}-${name}`.replace(/[^a-z0-9-]/gi, "-").toLowerCase();
-}
 
 function escapeHtml(value) {
   return String(value)
@@ -203,7 +202,7 @@ function compileTokens(tokens) {
       if (token.description !== undefined && typeof token.description !== "string") {
         throw new Error(`Token ${group}.${name} description must be a string`);
       }
-      declarations.push(`  ${cssName(group, name)}: ${token.value.replace(/\{([a-zA-Z0-9_.-]+)\}/g, (_match, name) => `var(--${name.replace(/[^a-z0-9-]/gi, "-").toLowerCase()})`)};`);
+      declarations.push(`  ${tokenCssName(`${group}.${name}`)}: ${tokenCssValue(token.value)};`);
     }
   }
 
@@ -356,7 +355,7 @@ function renderTokenTable(tokens, group, file) {
   if (!entries) throw new Error(`src/pages/${file} uses {{tokens:${group}}}, but tokens.json has no ${group} group`);
   const described = Object.values(entries).some((token) => token.description);
   const rows = Object.entries(entries).map(([name, token]) => {
-    const property = cssName(group, name);
+    const property = tokenCssName(`${group}.${name}`);
     const chip = colorValue.test(token.value.trim()) ? `<span class="chip" style="background:var(${property})"></span>` : "";
     return `      <tr><td><code>${escapeHtml(`${group}.${name}`)}</code></td><td><code>${property}</code></td><td>${chip}<code>${escapeHtml(token.value)}</code></td>${described ? `<td>${escapeHtml(token.description || "")}</td>` : ""}</tr>`;
   });
@@ -872,8 +871,8 @@ function renderThemeDownloads(themes) {
     return `      <tr><td><strong>${escapeHtml(title)}</strong></td><td>${escapeHtml(how)}</td><td><a class="button" href="/downloads/${escapeHtml(theme.filename)}" download>${escapeHtml(link)}</a> <span class="tag">${formatDownloadSize(theme.bytes.length)}</span></td></tr>`;
   });
   return [
-    '<section class="block" id="themes">',
-    '<div class="block__head"><h2 class="h2">Download your website theme</h2><p>Two ready-to-install themes built from this kit’s colors, type, logo and words. Install one, then replace the sample content with your own.</p></div>',
+    '<section class="block" id="themes" data-timds-theme-downloads>',
+    '<div class="block__head"><h2 class="h2">Download your website theme</h2><p>Install a theme built from this kit’s colors, type, logo and words, then replace the sample content with your own.</p></div>',
     '<table class="spec">',
     "      <thead><tr><th>Theme</th><th>Install</th><th>Download</th></tr></thead>",
     "      <tbody>",
@@ -914,7 +913,13 @@ export async function renderSite(designSystemRoot) {
   // TimDS builds the designs to dist/designs/, so no view may claim that path.
   if (hasDesigns && model.views.some((view) => view.id === "designs")) throw new Error("src/site.json may not declare a view named designs while src/designs/ exists or the brand-kit starter reserves that route; the designs are built there");
   // The brand-kit starter record is the one signal for brand-kit-only behavior.
-  const themes = starter?.starter === "brand-kit" ? await renderThemes({ root, source, tokens, data }) : [];
+  const themes = [];
+  if (starter?.starter === "brand-kit") {
+    for (const theme of await renderThemes({ root, source, tokens, data })) {
+      if (theme.bytes.length <= MAX_ARTIFACT_FILE_BYTES) themes.push(theme);
+      else warnings.push(`Skipping ${theme.filename} (${theme.bytes.length} bytes) because the artifact file limit is ${MAX_ARTIFACT_FILE_BYTES} bytes. timds themes still writes the complete archive.`);
+    }
+  }
   const layout = await readFile(path.join(source, "layout.html"), "utf8");
   if (!/\{\{\s*content\s*\}\}/.test(layout)) throw new Error("src/layout.html must contain {{content}}");
 
@@ -1027,6 +1032,67 @@ export async function colorLiterals(designSystemRoot) {
   return found;
 }
 
+/** Replace only generated sections, keeping the rest of a custom build's HTML byte-for-byte. */
+function updateThemeDownloadBlocks(html, themes) {
+  const marker = "data-timds-theme-downloads";
+  if (!html.includes(marker)) return html;
+  const sections = [];
+  const visit = node => {
+    if (node.tagName === "section" && node.attrs.some(attr => attr.name === marker)) {
+      sections.push(node.sourceCodeLocation);
+    } else {
+      for (const child of node.childNodes || []) visit(child);
+    }
+  };
+  visit(parseHtml(html, { sourceCodeLocationInfo: true }));
+  const block = renderThemeDownloads(themes);
+  for (const { startOffset, endOffset } of sections.reverse()) html = html.slice(0, startOffset) + block + html.slice(endOffset);
+  return html;
+}
+
+/**
+ * The final artifact can also hold workspace build output, a consumer bundle
+ * and extracted documents. Only shed a viewer-generated archive when those
+ * files leave too little room. Keep the full CLI downloads independent.
+ */
+export async function fitWebsiteThemeDownloads(root, { site, refreshDerived } = {}) {
+  const { destination } = folders(root);
+  const downloads = path.join(destination, "downloads");
+  if (!existsSync(downloads) || (site && !site.themes.length)) return;
+  if (!site && (!existsSync(path.join(root, ".timds/starter.json")) || (await readRootJson(root, ".timds/starter.json")).starter !== "brand-kit")) return;
+  if (!(await lstat(destination)).isDirectory() || !(await lstat(downloads)).isDirectory()) return;
+  let usage = await artifactUsage(destination);
+  const fits = () => usage.bytes <= MAX_ARTIFACT_TOTAL_BYTES && usage.files <= MAX_ARTIFACT_FILES;
+  if (fits()) return;
+  site ??= await renderSite(root);
+  let linked = site.themes.filter(theme => existsSync(path.join(downloads, theme.filename)));
+  // Removing the largest archive first gives the other complete download the
+  // best chance of fitting. A workspace build may have replaced either ZIP.
+  for (const theme of [...linked].sort((a, b) => b.bytes.length - a.bytes.length)) {
+    const archive = path.join(downloads, theme.filename);
+    if (!(await readFile(archive)).equals(theme.bytes)) continue;
+    linked = linked.filter(other => other !== theme);
+    await rm(archive);
+    for (const output of site.files.keys()) {
+      const file = path.join(destination, output);
+      const html = await readFile(file, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; });
+      if (!html) continue;
+      const updated = updateThemeDownloadBlocks(html, linked);
+      if (updated === html) continue;
+      await writeFile(file, updated);
+      site.files.set(output, updated);
+    }
+    site.themes = linked;
+    const warning = `Skipping ${theme.filename} to keep the published artifact within its size and file limits. timds themes still writes the complete archive.`;
+    site.warnings.push(warning);
+    console.warn(warning);
+    // Both bundle digests and machine-readable guidance depend on the result.
+    if (refreshDerived) await refreshDerived();
+    usage = await artifactUsage(destination);
+    if (fits()) break;
+  }
+}
+
 /**
  * Render the viewer into dist/: every authored page, the copied source
  * folders, tokens.css and tokens.json. The first step of the stock build.
@@ -1055,6 +1121,7 @@ export async function buildViewer(designSystemRoot) {
   console.log(`Built starter viewer with ${site.pages} pages and ${site.tokenCount} tokens`);
   if (site.fallbacks.length) console.log(`Stock samples used for unfilled slots: ${site.fallbacks.join(", ")}`);
   for (const warning of site.warnings) console.warn(`Warning: ${warning}`);
+  await fitWebsiteThemeDownloads(root, { site });
   return site;
 }
 
@@ -1109,7 +1176,7 @@ export async function runAfterBuild(designSystemRoot) {
  */
 export async function build(designSystemRoot) {
   const { root } = folders(designSystemRoot);
-  await buildViewer(root);
+  const site = await buildViewer(root);
   const { buildDesigns } = await import("./designs.mjs");
   const { pageCount, stateCount } = await buildDesigns(root);
   if (pageCount) console.log(`Built ${pageCount} design page${pageCount === 1 ? "" : "s"} (${stateCount} state${stateCount === 1 ? "" : "s"}) under dist/designs/`);
@@ -1118,6 +1185,7 @@ export async function build(designSystemRoot) {
   const { releaseCount } = await buildChangelog(root);
   if (releaseCount) console.log(`Built the changelog with ${releaseCount} release${releaseCount === 1 ? "" : "s"} under dist/changelog/`);
   await runAfterBuild(root);
+  await fitWebsiteThemeDownloads(root, { site });
 }
 
 /** The stock check: render every page in memory and refuse color literals outside tokens. */

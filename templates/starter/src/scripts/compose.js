@@ -310,12 +310,11 @@
   // aside while the composer's input is on screen. Without script it stays.
   const cta = document.querySelector("[data-use-cta]");
   if (cta) {
-    const target = document.getElementById("compose") || app;
     cta.querySelector("a")?.addEventListener("click", (event) => {
       event.preventDefault();
       const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      target.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
       input.focus({ preventScroll: true });
+      input.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
     });
     if ("IntersectionObserver" in window) {
       new IntersectionObserver(([entry]) => { cta.toggleAttribute("data-away", entry.isIntersecting); }).observe(form);
