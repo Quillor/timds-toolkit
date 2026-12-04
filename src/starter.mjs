@@ -152,16 +152,22 @@ const starterLayoutStylesheets = Object.freeze(["/styles/canvas.css", "/styles/v
  */
 export const legacyStarterFileHashes = new Map([
   ["src/pages/use/index.html", [
+    "303d543615eae55669b56c0fd6d3d650a09ffde8de9a8ab593a065c67705be82", // v0.1.510
     "90989bf940c87529163b6ce0216de3fc02b3ef5e4396d7a5ae65b3625dfa7a99", // v0.1.497
   ]],
   ["src/pages/use/compose.html", [
+    "f0fd24b57e75e9179a0bd3450b5f99101acb72d0be9214017644495ed354917c", // v0.1.503
     "358f7f76a72ebc1e01ca439f55497bc42d9ebfa2e209048da7812201d0d495f9", // v0.1.497
   ]],
   ["src/pages/use/install.html", [
     "348cb57f2160df9db77c9d1ba4626e616fc1114e82c143e12be213b7d0deb035", // v0.1.510
     "fa101103b57bd17354f209936b735cd2ad8a2b346c9c802d83058e4bb9d3e6f9", // v0.1.497
   ]],
+  ["src/scripts/compose.js", [
+    "0c28093d58d002b3817bcfcda1e92f05256ac8ef9d401b25f2b11e9a6691c610", // v0.1.497
+  ]],
   ["src/styles/viewer.css", [
+    "49f5f5b6f820f30bb298a7341d68c0bbc2b8773c285041f11d80c1c04d6eb91b", // v0.1.499
     "0df3b332bd6cd5c92312ab14727bf484e3171dddbc94416dd37c55719bbb9bb7", // v0.1.497
     "c130004906cac7b7849fb73eec1d13a5988c8de693c14da93c39ea5b3662297b", // v0.1.498
   ]],

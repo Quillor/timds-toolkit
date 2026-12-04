@@ -2107,6 +2107,7 @@ Usage:
   timds sever [--root PATH] [--yes] [--json]
   timds doctor [--root PATH] [--json]
   timds brand [--root PATH] [--json]
+  timds themes [--root PATH] [--out DIR]
   timds dev [--root PATH] [--port PORT]
   timds check [--root PATH] [--skip-build] [--require-clean-dist]
   timds extract [--root PATH] [--skip-build]
@@ -2153,6 +2154,7 @@ Authoring and maintenance:
   check builds and validates the artifact; extract rebuilds its derived layer:
   index.json, tokens.json, brand.json, formats.json, designs.json, concepts.json, changelog.json,
   llms.txt, llms-full.txt and per-page Markdown. brand reports missing brand roles.
+  themes writes the brand kit's Shopify and WordPress theme zips (default ./themes).
   bundle.include selects consumer files copied into the artifact with digests.
   concepts init adds a sample brand proposal; concepts add validates and imports one.
   designs init seeds portable HTML website designs under src/designs/; it does
@@ -2906,6 +2908,20 @@ export async function runCli(argv) {
   if (command === "doctor") {
     if (options.json) return runJsonCommand(() => runDoctorCommand(root, options), { fallbackCode: "doctor_failed" });
     return (await runDoctorCommand(root, options)).result;
+  }
+  if (command === "themes") {
+    if (positional.length) throw new Error("Usage: timds themes [--root PATH] [--out DIR]");
+    const workspace = await loadWorkspace(root);
+    const { buildWebsiteThemes } = await import("./viewer.mjs");
+    const themes = await buildWebsiteThemes(workspace.designSystemRoot);
+    const directory = path.resolve(options.out || "themes");
+    await fs.mkdir(directory, { recursive: true });
+    for (const theme of themes) {
+      const file = path.join(directory, theme.filename);
+      await fs.writeFile(file, theme.bytes);
+      output(`${file} (${theme.bytes.length} bytes, ${theme.files} files)`);
+    }
+    return themes;
   }
   if (command === "brand") {
     const workspace = await loadWorkspace(root);

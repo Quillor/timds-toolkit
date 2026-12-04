@@ -270,7 +270,7 @@ pre { margin: var(--space-6) 0 0; padding: var(--space-4) var(--space-6); overfl
 .compose__reset { padding: 0; border: 0; white-space: nowrap; background: none; color: var(--color-muted); font: inherit; font-size: var(--type-label); text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
 .compose__reset:hover { color: var(--color-ink); }
 .compose__app[data-state="loading"] .compose__form, .compose__app[data-state="off"] .compose__form, .compose__app[data-state="exhausted"] .compose__form { opacity: 0.5; pointer-events: none; }
-.compose__app[data-state="off"] .compose__chips, .compose__app[data-state="exhausted"] .compose__chips { display: none; }
+.compose__app[data-state="off"] .compose__chips, .compose__app[data-state="exhausted"] .compose__chips, .compose__app[data-state="off"] .compose__try, .compose__app[data-state="exhausted"] .compose__try { display: none; }
 
 .compose__preview { display: flex; flex-direction: column; gap: var(--space-3); }
 .compose__stagewrap { display: grid; min-height: 18rem; place-items: center; padding: var(--space-6); border: var(--size-line) solid var(--color-line); border-radius: var(--radius-md); background: var(--color-canvas) radial-gradient(color-mix(in srgb, var(--color-line) 85%, transparent) 1px, transparent 1.5px) 0 0 / 12px 12px; }
@@ -293,11 +293,51 @@ pre { margin: var(--space-6) 0 0; padding: var(--space-4) var(--space-6); overfl
 .compose__caption { min-height: 5.5rem; padding: var(--space-4); color: var(--color-muted); font-size: var(--type-small); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .compose__caption.is-filled { color: var(--color-ink); }
 
+/* The first-visit explanation: three steps above the composer, a header on the
+   chat, and one worked example (every [data-example] node) that
+   src/scripts/compose.js removes when the visitor sends a message or picks
+   another format. */
+.compose__steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin: var(--space-6) 0; padding: 0; list-style: none; counter-reset: compose-step; }
+.compose__steps li { display: grid; align-content: start; grid-template-columns: 2rem minmax(0, 1fr); column-gap: var(--space-3); align-items: start; counter-increment: compose-step; }
+.compose__steps li::before { content: counter(compose-step); grid-row: 1 / span 2; display: grid; width: 2rem; height: 2rem; place-items: center; border-radius: var(--radius-round); background: var(--color-accent); color: var(--color-accent-ink, var(--color-surface)); font-size: var(--type-small); font-weight: 800; }
+.compose__steps b { font-size: var(--type-small); }
+.compose__steps span { color: var(--color-muted); font-size: var(--type-small); line-height: 1.45; }
+.compose__head { display: grid; gap: var(--space-1); padding: var(--space-4) var(--space-6); border-bottom: var(--size-line) solid var(--color-line); }
+.compose__head b { font-size: var(--type-small); }
+.compose__head span { color: var(--color-muted); font-size: var(--type-label); line-height: 1.45; }
+.compose__example { display: flex; flex-direction: column; gap: var(--space-4); padding-bottom: var(--space-4); border-bottom: var(--size-line) dashed var(--color-line); }
+.compose__tag, .compose__badge { align-self: flex-start; padding: 0.125rem var(--space-2); border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-ink); font-size: var(--type-label); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.compose__example .msg--user { max-width: 44ch; }
+.msg__caption { display: block; margin-top: var(--space-3); padding: var(--space-3) var(--space-4); border-left: 3px solid var(--color-accent); border-radius: var(--radius-sm); background: var(--color-canvas); color: var(--color-ink); }
+.compose__try { margin: 0 0 var(--space-3); color: var(--color-ink); font-size: var(--type-small); font-weight: 700; }
+.compose__transcript:has([data-example]) .compose__empty { margin: 0; }
+.compose__transcript:has([data-example]) .compose__empty [data-plain] { display: none; }
+.compose__stagewrap { position: relative; }
+.compose__badge { position: absolute; top: var(--space-3); left: var(--space-3); z-index: 2; background: var(--color-ink-ground, var(--color-ink)); color: var(--color-ink-ground-text, var(--color-surface)); }
+.compose__badge:not([data-example]) { display: none; }
+.compose__art { position: absolute; inset: 0; z-index: 1; width: 100%; text-align: left; }
+.compose__art .canvas-safe { gap: calc(var(--t) * 12); justify-content: flex-start; }
+.compose__art .canvas-display { margin-top: auto; }
+.compose__canvas:has([data-example]) .compose__placeholder, .compose__app:has(.compose__art) .compose__size { visibility: hidden; }
+.compose__app:has(.compose__art) .compose__download { display: none; }
+
+/* The footer call to action, on the front page and the composer. It is a bar
+   at the foot of the viewport; the page keeps room under its last line. */
+.use-cta { position: fixed; right: 0; bottom: 0; left: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); padding-right: calc(var(--space-4) + env(safe-area-inset-right, 0px)); padding-left: calc(var(--space-4) + env(safe-area-inset-left, 0px)); background: var(--color-accent); color: var(--color-accent-ink, var(--color-surface)); box-shadow: 0 -1px 0 color-mix(in srgb, var(--color-accent-ink, var(--color-surface)) 24%, transparent); transition: transform var(--motion-fast) ease, visibility var(--motion-fast) ease; }
+.use-cta[data-away] { transform: translateY(100%); visibility: hidden; }
+.use-cta__text { margin: 0; font-size: var(--type-small); font-weight: 700; }
+.use-cta__button { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0 var(--space-4); border-radius: var(--radius-md); background: var(--color-ink-ground, var(--color-ink)); color: var(--color-ink-ground-text, var(--color-surface)); font-size: var(--type-small); font-weight: 800; text-decoration: none; }
+.use-cta__button:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+.use-cta__button:focus-visible { outline: 3px solid var(--color-accent-ink, var(--color-surface)); outline-offset: 2px; box-shadow: 0 0 0 5px var(--color-accent); }
+body:has(.use-cta) { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px)); }
+@media (prefers-reduced-motion: reduce) { .use-cta { transition: none; } }
+
 @keyframes compose-blink { to { opacity: 0; } }
 @keyframes compose-shimmer { to { background-position: -200% 0; } }
 
 @media (max-width: 60rem) {
   .compose__bench { grid-template-columns: 1fr; }
+  .compose__steps { grid-template-columns: 1fr; gap: var(--space-3); }
 }
 
 /* ---- landing: the front page, a portal onto the system. A page declared

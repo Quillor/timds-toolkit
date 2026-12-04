@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- A brand kit now offers its website as two installable themes. The viewer
+  build of a `brand-kit` system writes `downloads/<name>-shopify-theme.zip`
+  (Online Store 2.0: JSON templates, section groups, theme settings) and
+  `downloads/<name>-wordpress-theme.zip` (a block theme on `theme.json`
+  version 3), both generated from the kit's own tokens, copy and media, and
+  the new `{{themes}}` placeholder renders the "Download your website theme"
+  block, which the kit's Use landing shows directly under its hero.
+  `timds themes [--root PATH] [--out DIR]` writes the same zips for any
+  system, and `@dtconcepts/timds/themes` exports the generators. The zips are
+  byte-identical for identical input. See `docs/themes.md`.
+- The composer page says what it is before asking for anything: a new
+  heading and lede, a three-step strip, a "Brand assistant" header on the
+  chat, and one worked example (labelled Example, in the chat and on the
+  stage) that leaves when the visitor sends a message or picks another
+  format. The Use landing and the composer carry a fixed "Generate your brand
+  asset" bar that leads to the composer and steps aside while its input is on
+  screen. Stock `use/index.html`, `use/compose.html`, `compose.js` and
+  `viewer.css` changed; their previous versions are listed in
+  `legacyStarterFileHashes` so starter sync still recognizes them.
 - `timds agent note|answer|charter|pause|resume` writes print the event id
   they send (on standard error with `--json`) and take `--event-id UUID`.
   Retrying the same content with that id against the same agent returns its

@@ -31,6 +31,7 @@
   const presets = [...app.querySelectorAll("input[name=preset]")];
   // ?format=ID, as the front page's cards link here, opens the composer on
   // that preset and brings its tab forward; an id the catalog lacks is ignored.
+  const initial = presets.find((preset) => preset.checked) || presets[0];
   const wanted = presets.find((preset) => preset.value === new URLSearchParams(location.search).get("format"));
   if (wanted) {
     wanted.checked = true;
@@ -56,6 +57,16 @@
   const copy = $(".compose__copy");
   const caption = $(".compose__caption");
   const captionIdle = caption.textContent;
+  // The textarea's own placeholder is the invitation for a format with no prompt of its own.
+  const invitation = input.placeholder;
+
+  // The worked example (every [data-example] node) explains the panel to a
+  // first visit. It is the visitor's, never the host's: it goes the moment a
+  // message is sent or another format is picked, and Start over does not bring
+  // it back, so a conversation never has a canned exchange in it.
+  const dropExample = () => app.querySelectorAll("[data-example]").forEach((node) => node.remove());
+  const initialOf = name.trim().charAt(0).toUpperCase() || "·";
+  app.querySelectorAll(".compose__example .msg--assistant").forEach((node) => { node.dataset.initial = initialOf; });
 
   let host = null;
   let conversation = null;
@@ -82,7 +93,7 @@
   // ---- the preview follows the preset ----
   const showPreset = () => {
     const preset = selected();
-    input.placeholder = preset.prompt || "What is it about?";
+    input.placeholder = preset.prompt || invitation || "What is it about?";
     stage.setAttribute("style", preset.style);
     size.textContent = `${preset.width} × ${preset.height}${preset.unit} · PNG`;
     hint.textContent = `Your ${preset.name} appears here.`;
@@ -98,7 +109,9 @@
     copy.disabled = true;
     showPreset();
   };
-  presets.forEach((preset) => preset.addEventListener("change", () => { clearPreview(); input.focus(); }));
+  presets.forEach((preset) => preset.addEventListener("change", () => { dropExample(); clearPreview(); input.focus(); }));
+  // A link to another format starts without the (square post) example.
+  if (wanted && wanted !== initial) dropExample();
 
   // ---- the transcript ----
   const message = (kind, text = "") => {
@@ -108,6 +121,7 @@
     const body = document.createElement("span");
     body.textContent = text;
     node.append(body);
+    dropExample();
     empty.hidden = true;
     reset.hidden = false;
     transcript.append(node);
@@ -291,6 +305,22 @@
     catch { copy.textContent = "Select and copy"; }
     setTimeout(() => { copy.textContent = "Copy"; }, 1600);
   });
+
+  // The footer call to action: it sends a visitor to the composer, and steps
+  // aside while the composer's input is on screen. Without script it stays.
+  const cta = document.querySelector("[data-use-cta]");
+  if (cta) {
+    const target = document.getElementById("compose") || app;
+    cta.querySelector("a")?.addEventListener("click", (event) => {
+      event.preventDefault();
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+      input.focus({ preventScroll: true });
+    });
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(([entry]) => { cta.toggleAttribute("data-away", entry.isIntersecting); }).observe(form);
+    }
+  }
 
   showPreset();
   fetch(route, { headers: { Accept: "application/json" } })

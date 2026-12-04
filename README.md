@@ -126,7 +126,8 @@ design with general pages, article and topic references, and journeys.
 Its slot contract is exported as `@dtconcepts/timds/brand-kit`;
 `.timds/starter.json` records the kind. Starter sync keeps its plumbing and
 catalogs current; kit pages are seed-only and become authored source after
-init, so no upgrade refreshes them. See [the brand kit](docs/brand-kit.md).
+init, so no upgrade refreshes them. See [the brand kit](docs/brand-kit.md);
+it can also generate [Shopify and WordPress themes](docs/themes.md) from its slots.
 
 ## Designer workflow
 

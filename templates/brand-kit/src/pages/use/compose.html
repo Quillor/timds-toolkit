@@ -1,6 +1,6 @@
 <span class="eyebrow">Use</span>
-<h1 class="page-title">Compose with {{copy:name}}</h1>
-<p class="lede">Pick the format, say what it is for, and get the image back on brand: the right size, the brand's colors and type, and a caption ready to paste. Nothing to install and nothing to sign in to. Every format the system sizes is here by type; <a href="{{page:use}}">the landing page</a> shows the common ones, and <a href="{{page:overview}}">the overview</a> shows how the system is organized.</p>
+<h1 class="page-title">Make a post, ad or flyer with {{copy:name}}</h1>
+<p class="lede">Describe what you need in a sentence. You get a finished image at the right size, in this brand’s colors and type, with a caption ready to paste. Nothing to install and nothing to sign in to. See <a href="{{page:use}}">the landing page</a> for the common formats and <a href="{{page:overview}}">the overview</a> for how the system is organized.</p>
 <div class="rule"></div>
 
 <section class="block compose" id="compose">
@@ -11,6 +11,11 @@
        front page links here. Without a host, or with the allowance at zero,
        the panel says so and the presets still show what the system makes. -->
   <figure class="compose__app" data-compose data-name="{{name}}" data-state="loading">
+    <ol class="compose__steps">
+      <li><b>Pick a format</b><span>Choose where it will go: a post, a story, an ad, an email header or a flyer.</span></li>
+      <li><b>Say what it is for</b><span>One sentence is enough: the offer, the audience and the line to say.</span></li>
+      <li><b>Get the image and caption</b><span>Download the image, copy the caption, or ask for changes until it is right.</span></li>
+    </ol>
     <div class="compose__presets tabs" data-tabs aria-label="What to make">
       <div class="tabs__panel" data-tab="Social">
 {{presets:social}}
@@ -37,10 +42,20 @@
 
     <div class="compose__bench">
       <div class="compose__chat">
+        <div class="compose__head">
+          <b>Brand assistant</b>
+          <span>It writes the words and lays out the image on brand. You stay in charge: ask for a change and it redraws.</span>
+        </div>
         <div class="compose__transcript" aria-live="polite">
+          <div class="compose__example" data-example>
+            <span class="compose__tag">Example</span>
+            <div class="msg msg--user">Announce our open house this Saturday from 10 to 2. Free coffee for everyone who stops by.</div>
+            <div class="msg msg--assistant"><span>Here is a square post with the date up front and one clear invitation.<span class="msg__caption">Open house this Saturday, 10 to 2. Come see what’s new and have a coffee on us.</span></span></div>
+          </div>
           <div class="compose__empty">
-            <b>Tell it what you need.</b>
-            <span>Mention the offer, the audience, and the one line to say. It drafts on brand, and you can ask for changes until it is right.</span>
+            <p class="compose__try" data-example>Now make your own. Start from one of these or write your own:</p>
+            <b data-plain>Tell it what you need.</b>
+            <span data-plain>Mention the offer, the audience, and the one line to say. It drafts on brand, and you can ask for changes until it is right.</span>
             <div class="compose__chips">
               <button type="button" class="compose__chip" data-prompt="Announce an event: the date, the place, and why someone should come.">Announce an event</button>
               <button type="button" class="compose__chip" data-prompt="Promote an offer: what it is, who it is for, and when it ends.">Promote an offer</button>
@@ -52,7 +67,7 @@
         <div class="compose__notice" hidden></div>
         <div class="compose__challenge" hidden></div>
         <form class="compose__form">
-          <textarea class="compose__input" rows="1" aria-label="What to make" placeholder="What is the post about?"></textarea>
+          <textarea class="compose__input" rows="1" aria-label="What to make" placeholder="Describe what you need"></textarea>
           <button type="submit" class="button compose__send">Make it</button>
         </form>
         <div class="compose__foot">
@@ -63,8 +78,10 @@
 
       <div class="compose__preview" role="group" aria-label="Preview">
         <div class="compose__stagewrap">
+          <span class="compose__badge" data-example>Example</span>
           <div class="compose__stage canvas-frame" style="{{canvas:fb-1080x1080}}">
             <div class="canvas compose__canvas">
+              <div class="canvas canvas--accent kit-composition compose__art" data-example data-logo="auto" role="img" aria-label="Example: a square post for an open house on Saturday, 10 to 2"><div class="canvas-safe"><span class="kit-brand"><img class="canvas-logo" src="{{media:logo}}" alt=""><img class="canvas-logo" data-on-dark src="{{media:logo-on-dark}}" alt=""><span class="canvas-mark">{{copy:name}}</span></span><span class="canvas-eyebrow">Open house</span><span class="canvas-display">Saturday, 10 to 2</span><span class="canvas-body">Free coffee for everyone who stops by.</span></div></div>
               <div class="compose__placeholder">
                 <span class="canvas-mark">{{name}}</span>
                 <p class="compose__hint">Your Facebook post appears here.</p>
@@ -275,3 +292,8 @@
 {{slots:copy.headlines}}
 {{slots:copy.ctas}}
 </section>
+
+<div class="use-cta" data-use-cta>
+  <p class="use-cta__text">Ready to make something on brand?</p>
+  <a class="use-cta__button" href="#compose">Generate your brand asset</a>
+</div>
