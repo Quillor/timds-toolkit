@@ -1070,7 +1070,8 @@ export async function fitWebsiteThemeDownloads(root, { site, refreshDerived } = 
   // best chance of fitting. A workspace build may have replaced either ZIP.
   for (const theme of [...linked].sort((a, b) => b.bytes.length - a.bytes.length)) {
     const archive = path.join(downloads, theme.filename);
-    if (!(await readFile(archive)).equals(theme.bytes)) continue;
+    const info = await lstat(archive);
+    if (!info.isFile() || info.size !== theme.bytes.length || !(await readFile(archive)).equals(theme.bytes)) continue;
     linked = linked.filter(other => other !== theme);
     await rm(archive);
     for (const output of site.files.keys()) {
